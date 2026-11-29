@@ -164,7 +164,12 @@ st.markdown(
 
     /* Nasconde solo l'icona di GitHub nella toolbar superiore */
     [data-testid="stToolbar"] a[href*="github.com"],
-    [data-testid="stToolbar"] [data-testid="stActionButton"]:has(a[href*="github.com"]) {
+    [data-testid="stToolbar"] button[title*="GitHub"],
+    [data-testid="stToolbar"] button[aria-label*="GitHub"],
+    [data-testid="stToolbar"] [data-testid="stActionButton"]:has(a[href*="github.com"]),
+    [data-testid="stToolbar"] [data-testid="stActionButton"]:has(svg path[d^="M12 0C5.37"]),
+    [data-testid="stToolbar"] [data-testid="stActionButton"]:has(svg path[d^="M8 0C3.58"]),
+    [data-testid="stToolbar"] [data-testid="stActionButton"]:has(svg path[d^="M12 .297"]) {
         display: none !important;
     }
     </style>
