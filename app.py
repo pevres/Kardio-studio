@@ -312,6 +312,149 @@ def export_brand_kit_json() -> str:
 # ==========================================
 # UPLOADER CON COMPRESSIONE LATO BROWSER (HTML5 CANVAS)
 # ==========================================
+@st.cache_resource
+def _get_browser_uploader_component():
+    """Crea una sola volta il componente bidirezionale per il ridimensionamento lato browser."""
+    comp_dir = os.path.join("/tmp", "kardio_client_uploader")
+    os.makedirs(comp_dir, exist_ok=True)
+    index_path = os.path.join(comp_dir, "index.html")
+    html_code = """<!DOCTYPE html>
+<html>
+<head>
+<style>
+  * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { margin: 0; padding: 2px; background: transparent; color: #FAFAFA; }
+  .box {
+    border: 1px dashed rgba(250, 250, 250, 0.35);
+    border-radius: 10px;
+    padding: 10px 12px;
+    background: rgba(255, 255, 255, 0.04);
+  }
+  .lbl { font-size: 13px; font-weight: 600; margin-bottom: 8px; color: #E4E4E7; }
+  .btn {
+    display: block;
+    width: 100%;
+    padding: 11px 14px;
+    background: #E11D48;
+    color: #FFFFFF;
+    text-align: center;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    user-select: none;
+  }
+  .btn:active { opacity: 0.85; }
+  .status { font-size: 12px; color: #A1A1AA; margin-top: 6px; min-height: 16px; }
+  input[type="file"] { display: none; }
+</style>
+</head>
+<body>
+  <div class="box">
+    <div id="lbl" class="lbl"></div>
+    <label id="btn" class="btn" for="fileInput"></label>
+    <input id="fileInput" type="file" accept="image/*" />
+    <div id="status" class="status">Ottimizzazione automatica sul dispositivo prima dell'invio</div>
+  </div>
+  <script>
+    let cfg = { maxSide: 1600, maxFiles: 1, quality: 0.88 };
+
+    function sendToStreamlit(type, data) {
+      window.parent.postMessage(Object.assign({
+        isStreamlitMessage: true,
+        type: type
+      }, data), "*");
+    }
+
+    window.addEventListener("message", (event) => {
+      if (event.data && event.data.type === "streamlit:render") {
+        const args = event.data.args || {};
+        document.getElementById("lbl").textContent = args.label || "";
+        document.getElementById("btn").textContent = args.button_text || "Scegli foto";
+        cfg.maxSide = args.max_side || 1600;
+        cfg.maxFiles = args.max_files || 1;
+        cfg.quality = args.quality || 0.88;
+        const inp = document.getElementById("fileInput");
+        if (cfg.maxFiles > 1) {
+          inp.setAttribute("multiple", "multiple");
+        } else {
+          inp.removeAttribute("multiple");
+        }
+        sendToStreamlit("streamlit:setFrameHeight", { height: 108 });
+      }
+    });
+
+    sendToStreamlit("streamlit:componentReady", { apiVersion: 1 });
+    sendToStreamlit("streamlit:setFrameHeight", { height: 108 });
+
+    function compressFile(file, maxSide, quality) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          const img = new Image();
+          img.onload = () => {
+            let w = img.width;
+            let h = img.height;
+            if (Math.max(w, h) > maxSide) {
+              if (w >= h) {
+                h = Math.round(h * (maxSide / w));
+                w = maxSide;
+              } else {
+                w = Math.round(w * (maxSide / h));
+                h = maxSide;
+              }
+            }
+            const canvas = document.createElement("canvas");
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext("2d");
+            ctx.drawImage(img, 0, 0, w, h);
+            const dataUrl = canvas.toDataURL("image/jpeg", quality);
+            resolve({
+              name: file.name,
+              data: dataUrl.split(",")[1],
+              kb: Math.round((dataUrl.length * 3) / 4 / 1024)
+            });
+          };
+          img.onerror = reject;
+          img.src = e.target.result;
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+    }
+
+    document.getElementById("fileInput").addEventListener("change", async (ev) => {
+      const files = Array.from(ev.target.files || []).slice(0, cfg.maxFiles);
+      if (!files.length) return;
+      const statusEl = document.getElementById("status");
+      statusEl.textContent = "Ridimensionamento foto in corso...";
+      try {
+        const results = [];
+        for (const f of files) {
+          const item = await compressFile(f, cfg.maxSide, cfg.quality);
+          results.push(item);
+        }
+        const totalKb = results.reduce((acc, r) => acc + r.kb, 0);
+        statusEl.textContent = "Caricate " + results.length + " foto (" + totalKb + " KB totali)";
+        sendToStreamlit("streamlit:setComponentValue", {
+          value: {
+            id: Date.now(),
+            items: results
+          }
+        });
+      } catch (err) {
+        statusEl.textContent = "Errore lettura immagine nel browser.";
+      }
+    });
+  </script>
+</body>
+</html>"""
+    with open(index_path, "w", encoding="utf-8") as f:
+        f.write(html_code)
+    return components.declare_component("kardio_client_uploader", path=comp_dir)
+
+
 def client_resized_uploader(
     label: str,
     button_text: str,
@@ -324,122 +467,16 @@ def client_resized_uploader(
     Ridimensiona le immagini direttamente nel browser del telefono/tablet prima
     di inviarle al server, evitando cadute di connessione su foto da 8-15 MB.
     """
-    multiple_attr = "multiple" if max_files > 1 else ""
-    html_code = f"""
-    <!DOCTYPE html>
-    <html>
-    <head>
-    <style>
-      * {{ box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }}
-      body {{ margin: 0; padding: 2px; background: transparent; color: #FAFAFA; }}
-      .box {{
-        border: 1px dashed rgba(250, 250, 250, 0.35);
-        border-radius: 10px;
-        padding: 10px 12px;
-        background: rgba(255, 255, 255, 0.04);
-      }}
-      .lbl {{ font-size: 13px; font-weight: 600; margin-bottom: 8px; color: #E4E4E7; }}
-      .btn {{
-        display: block;
-        width: 100%;
-        padding: 11px 14px;
-        background: #E11D48;
-        color: #FFFFFF;
-        text-align: center;
-        border-radius: 8px;
-        font-size: 14px;
-        font-weight: 600;
-        cursor: pointer;
-        user-select: none;
-      }}
-      .btn:active {{ opacity: 0.85; }}
-      .status {{ font-size: 12px; color: #A1A1AA; margin-top: 6px; min-height: 16px; }}
-      input[type="file"] {{ display: none; }}
-    </style>
-    </head>
-    <body>
-      <div class="box">
-        <div class="lbl">{label}</div>
-        <label class="btn" for="fileInput">{button_text}</label>
-        <input id="fileInput" type="file" accept="image/*" {multiple_attr} />
-        <div id="status" class="status">Ottimizzazione automatica sul dispositivo prima dell'invio</div>
-      </div>
-      <script>
-        function sendToStreamlit(type, data) {{
-          window.parent.postMessage(Object.assign({{
-            isStreamlitMessage: true,
-            type: type
-          }}, data), "*");
-        }}
-
-        sendToStreamlit("streamlit:componentReady", {{ apiVersion: 1 }});
-        sendToStreamlit("streamlit:setFrameHeight", {{ height: 106 }});
-
-        function compressFile(file, maxSide, quality) {{
-          return new Promise((resolve, reject) => {{
-            const reader = new FileReader();
-            reader.onload = (e) => {{
-              const img = new Image();
-              img.onload = () => {{
-                let w = img.width;
-                let h = img.height;
-                if (Math.max(w, h) > maxSide) {{
-                  if (w >= h) {{
-                    h = Math.round(h * (maxSide / w));
-                    w = maxSide;
-                  }} else {{
-                    w = Math.round(w * (maxSide / h));
-                    h = maxSide;
-                  }}
-                }}
-                const canvas = document.createElement("canvas");
-                canvas.width = w;
-                canvas.height = h;
-                const ctx = canvas.getContext("2d");
-                ctx.drawImage(img, 0, 0, w, h);
-                const dataUrl = canvas.toDataURL("image/jpeg", quality);
-                resolve({{
-                  name: file.name,
-                  data: dataUrl.split(",")[1],
-                  kb: Math.round((dataUrl.length * 3) / 4 / 1024)
-                }});
-              }};
-              img.onerror = reject;
-              img.src = e.target.result;
-            }};
-            reader.onerror = reject;
-            reader.readAsDataURL(file);
-          }});
-        }}
-
-        document.getElementById("fileInput").addEventListener("change", async (ev) => {{
-          const files = Array.from(ev.target.files || []).slice(0, {max_files});
-          if (!files.length) return;
-          const statusEl = document.getElementById("status");
-          statusEl.textContent = "Ridimensionamento foto in corso...";
-          try {{
-            const results = [];
-            for (const f of files) {{
-              const item = await compressFile(f, {max_side}, {quality});
-              results.push(item);
-            }}
-            const totalKb = results.reduce((acc, r) => acc + r.kb, 0);
-            statusEl.textContent = "Caricate " + results.length + " foto (" + totalKb + " KB totali)";
-            sendToStreamlit("streamlit:setComponentValue", {{
-              value: {{
-                id: Date.now(),
-                items: results
-              }}
-            }});
-          }} catch (err) {{
-            statusEl.textContent = "Errore lettura immagine nel browser.";
-          }}
-        }});
-      </script>
-    </body>
-    </html>
-    """
-    res = components.html(html_code, height=108, key=key)
+    comp_fn = _get_browser_uploader_component()
+    res = comp_fn(
+        label=label,
+        button_text=button_text,
+        max_side=max_side,
+        max_files=max_files,
+        quality=quality,
+        key=key,
+        default=None,
+    )
     if isinstance(res, dict) and res.get("items"):
         decoded = []
         for item in res["items"]:
