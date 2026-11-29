@@ -227,9 +227,18 @@ DEFAULT_STATE = {
     "mobile_logo_token": None,
 }
 
-for k, v in DEFAULT_STATE.items():
-    if k not in st.session_state:
-        st.session_state[k] = v
+
+def reset_to_defaults():
+    for k, v in DEFAULT_STATE.items():
+        if not k.startswith("mobile_"):
+            st.session_state[k] = v
+
+
+if not st.session_state.get("_kardio_initialized", False):
+    for k, v in DEFAULT_STATE.items():
+        if k not in st.session_state or st.session_state[k] is None:
+            st.session_state[k] = v
+    st.session_state["_kardio_initialized"] = True
 
 
 def apply_brand_kit(data: dict):
@@ -1655,6 +1664,10 @@ with controls_container:
             key="subtext",
         )
         author = st.text_input("Firma / Autore / Brand", key="author")
+
+        if st.button("Ripristina testi e colori di esempio", width="stretch", key="reset_demo_btn"):
+            reset_to_defaults()
+            st.rerun()
 
         with st.expander("Importa da testo lungo"):
             raw_press = st.text_area(
