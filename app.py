@@ -161,6 +161,12 @@ st.markdown(
             max-height: 44vh;
         }
     }
+
+    /* Nasconde solo l'icona di GitHub nella toolbar superiore */
+    [data-testid="stToolbar"] a[href*="github.com"],
+    [data-testid="stToolbar"] [data-testid="stActionButton"]:has(a[href*="github.com"]) {
+        display: none !important;
+    }
     </style>
     """,
     unsafe_allow_html=True,
