@@ -1,3 +1,4 @@
+import base64
 import hmac
 import io
 import json
@@ -6,7 +7,15 @@ import re
 import urllib.request
 import zipfile
 import streamlit as st
+import streamlit.components.v1 as components
 from PIL import Image, ImageDraw, ImageFont, ImageEnhance, ImageOps
+
+try:
+    import pillow_heif
+
+    pillow_heif.register_heif_opener()
+except Exception:
+    pass
 
 st.set_page_config(
     page_title="Kardio • Social Card Studio",
@@ -16,10 +25,10 @@ st.set_page_config(
 
 
 # ==========================================
-# AUTENTICAZIONE CON PASSWORD (SOLO SECRETS)
+# AUTENTICAZIONE CON PASSWORD (SECRETS / ENV)
 # ==========================================
 def check_password() -> bool:
-    """Mostra una schermata di login pulita leggendo la password esclusivamente da st.secrets."""
+    """Mostra una schermata di login pulita leggendo la password da st.secrets o variabili d'ambiente."""
     if st.session_state.get("authenticated", False):
         return True
 
@@ -29,7 +38,7 @@ def check_password() -> bool:
         correct_password = os.environ.get("APP_PASSWORD")
 
     if not correct_password:
-        st.error("Password non configurata. Imposta `APP_PASSWORD` nei Secrets di Streamlit.")
+        st.error("Password non configurata. Imposta `APP_PASSWORD` nei Secrets.")
         return False
 
     st.markdown("<div style='max-width: 420px; margin: 4rem auto 0 auto;'>", unsafe_allow_html=True)
@@ -38,7 +47,7 @@ def check_password() -> bool:
 
     with st.form("login_form"):
         pwd_input = st.text_input("Password", type="password", placeholder="••••••••")
-        submitted = st.form_submit_button("Entra in Kardio", type="primary", use_container_width=True)
+        submitted = st.form_submit_button("Entra in Kardio", type="primary", width="stretch")
 
         if submitted:
             if hmac.compare_digest(pwd_input, str(correct_password)):
@@ -61,7 +70,7 @@ if not check_password():
 st.markdown(
     """
     <style>
-    /* Lascia spazio sufficiente per la barra superiore di Streamlit (Deploy / menu) */
+    /* Spazio superiore sufficiente per la barra di Streamlit / Hugging Face */
     .block-container {
         padding-top: 3.6rem !important;
         padding-bottom: 1.5rem !important;
@@ -189,7 +198,7 @@ DEFAULT_STATE = {
     "subject_zoom": 1.20,
     "subject_crop_x": 0.50,
     "subject_crop_y": 0.35,
-    "subject_circle": True,
+    "subject_shape": "Cerchio",
     "subject_side_by_side": True,
     "subject_layout": "Orizzontale",
     "subject_arc_depth": 70,
@@ -210,6 +219,10 @@ DEFAULT_STATE = {
     "footer_line_width_pct": 100,
     "footer_line_thickness": 4,
     "mobile_preview_top": False,
+    "mobile_bg_bytes": None,
+    "mobile_bg_token": None,
+    "mobile_subj_bytes": [],
+    "mobile_subj_token": None,
 }
 
 for k, v in DEFAULT_STATE.items():
@@ -218,8 +231,11 @@ for k, v in DEFAULT_STATE.items():
 
 
 def apply_brand_kit(data: dict):
+    if "subject_circle" in data and "subject_shape" not in data:
+        data = dict(data)
+        data["subject_shape"] = "Cerchio" if data["subject_circle"] else "Originale"
     for key in DEFAULT_STATE:
-        if key in data:
+        if key in data and not key.startswith("mobile_"):
             st.session_state[key] = data[key]
 
 
@@ -277,7 +293,7 @@ def export_brand_kit_json() -> str:
         "subject_zoom",
         "subject_crop_x",
         "subject_crop_y",
-        "subject_circle",
+        "subject_shape",
         "subject_side_by_side",
         "subject_layout",
         "subject_arc_depth",
@@ -291,6 +307,148 @@ def export_brand_kit_json() -> str:
     ]
     payload = {k: st.session_state[k] for k in kit_keys}
     return json.dumps(payload, indent=2, ensure_ascii=False)
+
+
+# ==========================================
+# UPLOADER CON COMPRESSIONE LATO BROWSER (HTML5 CANVAS)
+# ==========================================
+def client_resized_uploader(
+    label: str,
+    button_text: str,
+    max_side: int = 1600,
+    max_files: int = 1,
+    quality: float = 0.88,
+    key: str = "client_up",
+) -> tuple[int | None, list[bytes]]:
+    """
+    Ridimensiona le immagini direttamente nel browser del telefono/tablet prima
+    di inviarle al server, evitando cadute di connessione su foto da 8-15 MB.
+    """
+    multiple_attr = "multiple" if max_files > 1 else ""
+    html_code = f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+    <style>
+      * {{ box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }}
+      body {{ margin: 0; padding: 2px; background: transparent; color: #FAFAFA; }}
+      .box {{
+        border: 1px dashed rgba(250, 250, 250, 0.35);
+        border-radius: 10px;
+        padding: 10px 12px;
+        background: rgba(255, 255, 255, 0.04);
+      }}
+      .lbl {{ font-size: 13px; font-weight: 600; margin-bottom: 8px; color: #E4E4E7; }}
+      .btn {{
+        display: block;
+        width: 100%;
+        padding: 11px 14px;
+        background: #E11D48;
+        color: #FFFFFF;
+        text-align: center;
+        border-radius: 8px;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+        user-select: none;
+      }}
+      .btn:active {{ opacity: 0.85; }}
+      .status {{ font-size: 12px; color: #A1A1AA; margin-top: 6px; min-height: 16px; }}
+      input[type="file"] {{ display: none; }}
+    </style>
+    </head>
+    <body>
+      <div class="box">
+        <div class="lbl">{label}</div>
+        <label class="btn" for="fileInput">{button_text}</label>
+        <input id="fileInput" type="file" accept="image/*" {multiple_attr} />
+        <div id="status" class="status">Ottimizzazione automatica sul dispositivo prima dell'invio</div>
+      </div>
+      <script>
+        function sendToStreamlit(type, data) {{
+          window.parent.postMessage(Object.assign({{
+            isStreamlitMessage: true,
+            type: type
+          }}, data), "*");
+        }}
+
+        sendToStreamlit("streamlit:componentReady", {{ apiVersion: 1 }});
+        sendToStreamlit("streamlit:setFrameHeight", {{ height: 106 }});
+
+        function compressFile(file, maxSide, quality) {{
+          return new Promise((resolve, reject) => {{
+            const reader = new FileReader();
+            reader.onload = (e) => {{
+              const img = new Image();
+              img.onload = () => {{
+                let w = img.width;
+                let h = img.height;
+                if (Math.max(w, h) > maxSide) {{
+                  if (w >= h) {{
+                    h = Math.round(h * (maxSide / w));
+                    w = maxSide;
+                  }} else {{
+                    w = Math.round(w * (maxSide / h));
+                    h = maxSide;
+                  }}
+                }}
+                const canvas = document.createElement("canvas");
+                canvas.width = w;
+                canvas.height = h;
+                const ctx = canvas.getContext("2d");
+                ctx.drawImage(img, 0, 0, w, h);
+                const dataUrl = canvas.toDataURL("image/jpeg", quality);
+                resolve({{
+                  name: file.name,
+                  data: dataUrl.split(",")[1],
+                  kb: Math.round((dataUrl.length * 3) / 4 / 1024)
+                }});
+              }};
+              img.onerror = reject;
+              img.src = e.target.result;
+            }};
+            reader.onerror = reject;
+            reader.readAsDataURL(file);
+          }});
+        }}
+
+        document.getElementById("fileInput").addEventListener("change", async (ev) => {{
+          const files = Array.from(ev.target.files || []).slice(0, {max_files});
+          if (!files.length) return;
+          const statusEl = document.getElementById("status");
+          statusEl.textContent = "Ridimensionamento foto in corso...";
+          try {{
+            const results = [];
+            for (const f of files) {{
+              const item = await compressFile(f, {max_side}, {quality});
+              results.push(item);
+            }}
+            const totalKb = results.reduce((acc, r) => acc + r.kb, 0);
+            statusEl.textContent = "Caricate " + results.length + " foto (" + totalKb + " KB totali)";
+            sendToStreamlit("streamlit:setComponentValue", {{
+              value: {{
+                id: Date.now(),
+                items: results
+              }}
+            }});
+          }} catch (err) {{
+            statusEl.textContent = "Errore lettura immagine nel browser.";
+          }}
+        }});
+      </script>
+    </body>
+    </html>
+    """
+    res = components.html(html_code, height=108, key=key)
+    if isinstance(res, dict) and res.get("items"):
+        decoded = []
+        for item in res["items"]:
+            try:
+                decoded.append(base64.b64decode(item["data"]))
+            except Exception:
+                pass
+        return res.get("id"), decoded
+    return None, []
 
 
 # ==========================================
@@ -352,17 +510,33 @@ def load_font(size: int, bold: bool = False):
 
 
 # ==========================================
-# MOTORE GRAFICO PILLOW
+# MOTORE GRAFICO PILLOW (CON CACHE ANTI-CRASH RAM)
 # ==========================================
-def open_uploaded_image(uploaded_file) -> Image.Image | None:
-    """Apre in sicurezza un'immagine caricata da mobile/desktop correggendo l'orientamento EXIF."""
-    if uploaded_file is None:
+@st.cache_data(max_entries=12, show_spinner=False)
+def _decode_image_bytes(raw_bytes: bytes, max_side: int) -> Image.Image | None:
+    """Decodifica e ridimensiona subito l'immagine in RAM."""
+    try:
+        img = Image.open(io.BytesIO(raw_bytes))
+        img = ImageOps.exif_transpose(img)
+        if max(img.size) > max_side:
+            img.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+        return img.convert("RGBA")
+    except Exception:
+        return None
+
+
+def open_uploaded_image(source, max_side: int = 1600) -> Image.Image | None:
+    """Accetta sia UploadedFile di Streamlit sia bytes già compressi dal browser."""
+    if source is None:
         return None
     try:
-        uploaded_file.seek(0)
-        img = Image.open(uploaded_file)
-        img = ImageOps.exif_transpose(img)
-        return img.convert("RGBA")
+        if isinstance(source, (bytes, bytearray)):
+            raw_bytes = bytes(source)
+        else:
+            raw_bytes = source.getvalue()
+        if not raw_bytes:
+            return None
+        return _decode_image_bytes(raw_bytes, max_side=max_side)
     except Exception:
         return None
 
@@ -415,7 +589,6 @@ def measure_highlighted_text_height(
     max_width: int,
     line_spacing: float = 1.2,
 ) -> int:
-    """Calcola l'altezza verticale complessiva del testo wrappato."""
     if not text:
         return 0
     words = text.split()
@@ -522,20 +695,20 @@ def compute_subjects_geometry(
     box_w: int,
     sw: int,
     gap: int,
-    circle: bool,
+    shape: str,
     layout: str,
     arc_depth: int,
     align: str,
     indiv_offsets: list[tuple[int, int]],
 ) -> tuple[list[tuple[int, int, int, int]], int]:
-    """Calcola coordinate (x, y, w, h) per ciascuna foto e l'altezza complessiva del gruppo."""
     count = len(subjects)
     if count == 0:
         return [], 0
 
+    is_square_box = shape in ("Cerchio", "Quadrato")
     item_sizes = []
     for raw_s in subjects:
-        sh = sw if circle else int(raw_s.height * (sw / raw_s.width))
+        sh = sw if is_square_box else int(raw_s.height * (sw / raw_s.width))
         item_sizes.append((sw, sh))
 
     positions = []
@@ -555,7 +728,6 @@ def compute_subjects_geometry(
             cur_y += ih + gap
         return positions, total_h
 
-    # Layout Orizzontale, Semicerchio (arco su / arco giù) o Libero
     total_w = count * sw + (count - 1) * gap
     if align == "Centrato":
         start_x = box_x + max(0, (box_w - total_w) // 2)
@@ -571,12 +743,10 @@ def compute_subjects_geometry(
 
         if count >= 2:
             if layout == "Semicerchio (arco superiore)":
-                # La foto centrale sale verso l'alto; le esterne scendono di arc_depth
                 is_center = (count == 3 and idx == 1)
                 if not is_center:
                     cy += arc_depth
             elif layout == "Semicerchio (arco inferiore)":
-                # La foto centrale scende verso il basso di arc_depth
                 is_center = (count == 3 and idx == 1) or (count == 2 and idx == 1)
                 if is_center:
                     cy += arc_depth
@@ -594,7 +764,7 @@ def draw_subjects_group(
     draw: ImageDraw.ImageDraw,
     subjects: list[Image.Image],
     positions: list[tuple[int, int, int, int]],
-    circle: bool,
+    shape: str,
     border: int,
     zoom: float,
     crop_x: float,
@@ -604,7 +774,7 @@ def draw_subjects_group(
     for idx, (raw_s, (fx, fy, iw, ih)) in enumerate(zip(subjects, positions)):
         cy_crop = indiv_crop_y[idx]
         s_img = fit_cover(raw_s, iw, ih, offset_x=crop_x, offset_y=cy_crop, zoom=zoom)
-        if circle:
+        if shape == "Cerchio":
             mask = Image.new("L", (iw, ih), 0)
             ImageDraw.Draw(mask).ellipse((0, 0, iw, ih), fill=255)
             if border > 0:
@@ -635,7 +805,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
     img = Image.new("RGBA", (W, H), cfg["bg_color"])
 
     # 1. IMMAGINE DI SFONDO
-    bg = open_uploaded_image(cfg["bg_image"])
+    bg = open_uploaded_image(cfg["bg_image"], max_side=1600)
     if bg is not None:
         if cfg["bg_grayscale"]:
             gray = ImageOps.grayscale(bg)
@@ -665,7 +835,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
     # 3. LOGO
     logo_img = None
     logo_h_scaled = int(cfg["logo_height"] * scale)
-    raw_logo = open_uploaded_image(cfg["logo_file"])
+    raw_logo = open_uploaded_image(cfg["logo_file"], max_side=600)
     if raw_logo is not None:
         target_w = int(raw_logo.width * (logo_h_scaled / raw_logo.height))
         logo_img = raw_logo.resize((target_w, logo_h_scaled), Image.Resampling.LANCZOS)
@@ -684,13 +854,14 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
     # 4. PARAMETRI FOTO SOGGETTO / RITRATTI (FINO A 3)
     subjects = []
     for f in (cfg.get("subject_files") or [])[:3]:
-        opened = open_uploaded_image(f)
+        opened = open_uploaded_image(f, max_side=900)
         if opened is not None:
             subjects.append(opened)
 
     content_max_w = W - (2 * pad)
     subj_layout = cfg.get("subject_layout", "Orizzontale")
     subj_pos = cfg.get("subject_position", "Sopra i testi")
+    subj_shape = cfg.get("subject_shape", "Cerchio")
 
     sw_scaled = int(cfg["subject_size"] * scale)
     gap_scaled = int(cfg.get("subject_gap", 28) * scale)
@@ -710,7 +881,6 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
         cfg.get("s3_cy", cfg.get("subject_crop_y", 0.35)),
     ]
 
-    # Adattamento automatico larghezza se in riga orizzontale/arco
     if len(subjects) > 1 and subj_layout != "Verticale":
         max_fit_sw = (content_max_w - (len(subjects) - 1) * gap_scaled) // len(subjects)
         sw_scaled = max(60, min(sw_scaled, max_fit_sw))
@@ -732,7 +902,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
             box_w=sw_scaled,
             sw=sw_scaled,
             gap=gap_scaled,
-            circle=cfg["subject_circle"],
+            shape=subj_shape,
             layout="Verticale",
             arc_depth=0,
             align="Sinistra",
@@ -743,7 +913,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
             draw=draw,
             subjects=subjects,
             positions=positions,
-            circle=cfg["subject_circle"],
+            shape=subj_shape,
             border=border_scaled,
             zoom=zoom_val,
             crop_x=crop_x_val,
@@ -780,7 +950,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
         box_w=content_max_w,
         sw=sw_scaled,
         gap=gap_scaled,
-        circle=cfg["subject_circle"],
+        shape=subj_shape,
         layout=subj_layout,
         arc_depth=arc_scaled,
         align=h_align,
@@ -813,7 +983,6 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
     elif v_align == "In basso" and block_h < available_h:
         y += available_h - block_h
 
-    # Spostamenti fini manuali
     y += int(cfg.get("vertical_offset", 0) * scale)
     y = max(int(24 * scale), min(H - int(80 * scale), y))
 
@@ -830,7 +999,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
             box_w=content_max_w,
             sw=sw_scaled,
             gap=gap_scaled,
-            circle=cfg["subject_circle"],
+            shape=subj_shape,
             layout=subj_layout,
             arc_depth=arc_scaled,
             align=h_align,
@@ -841,7 +1010,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
             draw=draw,
             subjects=subjects,
             positions=positions,
-            circle=cfg["subject_circle"],
+            shape=subj_shape,
             border=border_scaled,
             zoom=zoom_val,
             crop_x=crop_x_val,
@@ -936,7 +1105,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
             box_w=content_max_w,
             sw=sw_scaled,
             gap=gap_scaled,
-            circle=cfg["subject_circle"],
+            shape=subj_shape,
             layout=subj_layout,
             arc_depth=arc_scaled,
             align=h_align,
@@ -947,7 +1116,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
             draw=draw,
             subjects=subjects,
             positions=positions,
-            circle=cfg["subject_circle"],
+            shape=subj_shape,
             border=border_scaled,
             zoom=zoom_val,
             crop_x=crop_x_val,
@@ -1039,9 +1208,33 @@ def sync_global_crop_y():
 def render_media_and_colors(t_media, t_colori):
     with t_media:
         st.markdown("**1. Immagine di sfondo (piena pagina)**")
-        bg_image = st.file_uploader("Carica sfondo (JPG, PNG, WEBP)", key="bg_up")
+        bg_token, mob_bg = client_resized_uploader(
+            label="Caricamento rapido da Smartphone / Tablet",
+            button_text="Scegli Sfondo (Auto-ridimensionato)",
+            max_side=1600,
+            max_files=1,
+            key="mob_bg_up",
+        )
+        if mob_bg and bg_token != st.session_state["mobile_bg_token"]:
+            st.session_state["mobile_bg_token"] = bg_token
+            st.session_state["mobile_bg_bytes"] = mob_bg[0]
+
+        if st.session_state["mobile_bg_bytes"] is not None:
+            if st.button("Rimuovi sfondo caricato", width="stretch", key="rm_mob_bg"):
+                st.session_state["mobile_bg_bytes"] = None
+                st.rerun()
+
+        with st.expander("Oppure carica file originale da PC"):
+            bg_file_pc = st.file_uploader("Carica sfondo (JPG, PNG, WEBP)", key="bg_up")
+
+        bg_image = (
+            st.session_state["mobile_bg_bytes"]
+            if st.session_state["mobile_bg_bytes"] is not None
+            else bg_file_pc
+        )
+
         if bg_image is not None:
-            if open_uploaded_image(bg_image) is None:
+            if open_uploaded_image(bg_image, max_side=1600) is None:
                 st.error("Formato immagine non supportato. Usa JPG, PNG o WEBP.")
             m1, m2, m3 = st.columns(3)
             overlay_opacity = m1.slider("Oscuramento", 0.0, 0.95, 0.75)
@@ -1057,19 +1250,47 @@ def render_media_and_colors(t_media, t_colori):
             bg_zoom, bg_offset_x, bg_offset_y = 1.0, 0.5, 0.5
 
         st.divider()
-        st.markdown("**2. Foto Soggetto / Ritratti rotondi (fino a 3)**")
-        subject_files = st.file_uploader(
-            "Seleziona da 1 a 3 foto (volti, relatori o dettagli)",
-            accept_multiple_files=True,
-            key="subj_up",
+        st.markdown("**2. Foto Soggetto / Ritratti (fino a 3)**")
+        subj_token, mob_subjs = client_resized_uploader(
+            label="Caricamento rapido da Smartphone / Tablet (1–3 foto)",
+            button_text="Scegli da 1 a 3 Foto (Auto-ridimensionate)",
+            max_side=900,
+            max_files=3,
+            key="mob_subj_up",
         )
+        if mob_subjs and subj_token != st.session_state["mobile_subj_token"]:
+            st.session_state["mobile_subj_token"] = subj_token
+            st.session_state["mobile_subj_bytes"] = mob_subjs
+
+        if st.session_state["mobile_subj_bytes"]:
+            if st.button(
+                f"Rimuovi le {len(st.session_state['mobile_subj_bytes'])} foto caricate",
+                width="stretch",
+                key="rm_mob_subj",
+            ):
+                st.session_state["mobile_subj_bytes"] = []
+                st.rerun()
+
+        with st.expander("Oppure carica file originali da PC"):
+            subj_files_pc = st.file_uploader(
+                "Seleziona da 1 a 3 foto (volti, relatori o dettagli)",
+                accept_multiple_files=True,
+                key="subj_up",
+            )
+
+        subject_files = (
+            st.session_state["mobile_subj_bytes"]
+            if st.session_state["mobile_subj_bytes"]
+            else subj_files_pc
+        )
+
         if subject_files:
             if len(subject_files) > 3:
                 st.warning("Verranno utilizzate le prime 3 foto caricate.")
                 subject_files = subject_files[:3]
             for f in subject_files:
-                if open_uploaded_image(f) is None:
-                    st.error(f"Formato non supportato per {f.name}. Usa JPG, PNG o WEBP.")
+                if open_uploaded_image(f, max_side=900) is None:
+                    st.error("Una delle immagini selezionate non è leggibile. Usa JPG, PNG o WEBP.")
 
             ly1, ly2 = st.columns(2)
             subject_layout = ly1.selectbox(
@@ -1097,9 +1318,9 @@ def render_media_and_colors(t_media, t_colori):
             subject_side_by_side = st.session_state["subject_side_by_side"]
 
             sb1, sb2, sb3 = st.columns(3)
-            subject_size = sb1.slider("Diametro / Dim. (px)", 100, 500, key="subject_size")
+            subject_size = sb1.slider("Dimensione / Diametro (px)", 100, 500, key="subject_size")
             subject_gap = sb2.slider("Spazio tra foto (px)", 8, 90, key="subject_gap")
-            subject_border = sb3.slider("Bordo cerchio (px)", 0, 18, key="subject_border")
+            subject_border = sb3.slider("Bordo foto (px)", 0, 18, key="subject_border")
 
             zm1, zm2, zm3 = st.columns(3)
             subject_zoom = zm1.slider(
@@ -1122,7 +1343,11 @@ def render_media_and_colors(t_media, t_colori):
             )
 
             opt1, opt2 = st.columns(2)
-            subject_circle = opt1.checkbox("Ritaglio circolare", key="subject_circle")
+            subject_shape = opt1.selectbox(
+                "Forma foto",
+                ["Cerchio", "Quadrato", "Originale"],
+                key="subject_shape",
+            )
             subject_position = opt2.selectbox(
                 "Posizione rispetto ai testi",
                 ["Sopra i testi", "Sotto i testi"],
@@ -1151,7 +1376,7 @@ def render_media_and_colors(t_media, t_colori):
             subject_zoom = st.session_state["subject_zoom"]
             subject_crop_x = st.session_state["subject_crop_x"]
             subject_crop_y = st.session_state["subject_crop_y"]
-            subject_circle = st.session_state["subject_circle"]
+            subject_shape = st.session_state["subject_shape"]
             subject_side_by_side = st.session_state["subject_side_by_side"]
             subject_layout = st.session_state["subject_layout"]
             subject_arc_depth = st.session_state["subject_arc_depth"]
@@ -1161,7 +1386,7 @@ def render_media_and_colors(t_media, t_colori):
         st.markdown("**3. Logo / Marchio**")
         logo_file = st.file_uploader("Carica Logo (PNG trasparente)", key="logo_up")
         if logo_file is not None:
-            if open_uploaded_image(logo_file) is None:
+            if open_uploaded_image(logo_file, max_side=600) is None:
                 st.error("Formato logo non supportato. Usa PNG o WEBP.")
             lg1, lg2 = st.columns(2)
             logo_height = lg1.slider("Altezza Logo (px)", 40, 260, key="logo_height")
@@ -1195,7 +1420,7 @@ def render_media_and_colors(t_media, t_colori):
         bg_p, acc_p, txt_p = presets[palette]
         p_col2.button(
             "Applica Palette",
-            use_container_width=True,
+            width="stretch",
             on_click=handle_apply_palette,
             args=(bg_p, acc_p, txt_p),
         )
@@ -1227,7 +1452,7 @@ def render_media_and_colors(t_media, t_colori):
             data=kit_json_str,
             file_name="kardio_brand_kit.json",
             mime="application/json",
-            use_container_width=True,
+            width="stretch",
         )
 
         uploaded_kit = st.file_uploader(
@@ -1238,7 +1463,7 @@ def render_media_and_colors(t_media, t_colori):
             st.button(
                 "Ripristina da File",
                 type="primary",
-                use_container_width=True,
+                width="stretch",
                 on_click=handle_restore_kit,
             )
 
@@ -1253,7 +1478,7 @@ def render_media_and_colors(t_media, t_colori):
             )
             st.button(
                 "Ripristina da Testo Incollato",
-                use_container_width=True,
+                width="stretch",
                 on_click=handle_restore_kit_text,
             )
 
@@ -1267,7 +1492,7 @@ def render_media_and_colors(t_media, t_colori):
     return (
         bg_image, overlay_opacity, bg_contrast, bg_grayscale, bg_zoom, bg_offset_x, bg_offset_y,
         subject_files, subject_size, subject_gap, subject_border, subject_zoom,
-        subject_crop_x, subject_crop_y, subject_circle,
+        subject_crop_x, subject_crop_y, subject_shape,
         subject_side_by_side, subject_layout, subject_arc_depth, subject_position,
         logo_file, logo_height, logo_position,
         bg_color, accent_color, text_color,
@@ -1279,7 +1504,7 @@ def render_preview_panel(config: dict):
     width, height = config["width"], config["height"]
     st.subheader(f"Anteprima ({width} × {height} px)")
     card = generate_card(config)
-    st.image(card, use_container_width=True)
+    st.image(card, width="stretch")
 
     dl1, dl2 = st.columns(2)
     buf_single = io.BytesIO()
@@ -1290,7 +1515,7 @@ def render_preview_panel(config: dict):
         file_name=f"kardio_{width}x{height}.png",
         mime="image/png",
         type="primary",
-        use_container_width=True,
+        width="stretch",
     )
 
     dl2.download_button(
@@ -1298,7 +1523,7 @@ def render_preview_panel(config: dict):
         data=build_multi_format_zip(config),
         file_name="kardio_pack_social.zip",
         mime="application/zip",
-        use_container_width=True,
+        width="stretch",
     )
 
 
@@ -1315,7 +1540,7 @@ with hdr_col2:
         help="Sposta l'anteprima sopra i controlli su smartphone o tablet verticali",
     )
 with hdr_col3:
-    if st.button("Esci", use_container_width=True):
+    if st.button("Esci", width="stretch"):
         st.session_state["authenticated"] = False
         st.rerun()
 
@@ -1364,7 +1589,7 @@ with controls_container:
                 "Incolla 2-3 frasi per dividerle automaticamente in titolo e sottotitolo",
                 height=85,
             )
-            if st.button("Applica testo importato", use_container_width=True) and raw_press.strip():
+            if st.button("Applica testo importato", width="stretch") and raw_press.strip():
                 auto_extract_from_press_release(raw_press)
                 st.rerun()
 
@@ -1442,7 +1667,7 @@ with controls_container:
     (
         bg_image, overlay_opacity, bg_contrast, bg_grayscale, bg_zoom, bg_offset_x, bg_offset_y,
         subject_files, subject_size, subject_gap, subject_border, subject_zoom,
-        subject_crop_x, subject_crop_y, subject_circle,
+        subject_crop_x, subject_crop_y, subject_shape,
         subject_side_by_side, subject_layout, subject_arc_depth, subject_position,
         logo_file, logo_height, logo_position,
         bg_color, accent_color, text_color,
@@ -1485,7 +1710,7 @@ config = {
     "subject_zoom": subject_zoom,
     "subject_crop_x": subject_crop_x,
     "subject_crop_y": subject_crop_y,
-    "subject_circle": subject_circle,
+    "subject_shape": subject_shape,
     "subject_side_by_side": subject_side_by_side,
     "subject_layout": subject_layout,
     "subject_arc_depth": subject_arc_depth,
