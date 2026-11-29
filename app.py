@@ -223,6 +223,8 @@ DEFAULT_STATE = {
     "mobile_bg_token": None,
     "mobile_subj_bytes": [],
     "mobile_subj_token": None,
+    "mobile_logo_bytes": None,
+    "mobile_logo_token": None,
 }
 
 for k, v in DEFAULT_STATE.items():
@@ -315,7 +317,7 @@ def export_brand_kit_json() -> str:
 @st.cache_resource
 def _get_browser_uploader_component():
     """Crea una sola volta il componente bidirezionale per il ridimensionamento lato browser."""
-    comp_dir = os.path.join("/tmp", "kardio_client_uploader")
+    comp_dir = os.path.join("/tmp", "kardio_client_uploader_v2")
     os.makedirs(comp_dir, exist_ok=True)
     index_path = os.path.join(comp_dir, "index.html")
     html_code = """<!DOCTYPE html>
@@ -357,7 +359,7 @@ def _get_browser_uploader_component():
     <div id="status" class="status">Ottimizzazione automatica sul dispositivo prima dell'invio</div>
   </div>
   <script>
-    let cfg = { maxSide: 1600, maxFiles: 1, quality: 0.88 };
+    let cfg = { maxSide: 1600, maxFiles: 1, quality: 0.88, outputFormat: "image/jpeg" };
 
     function sendToStreamlit(type, data) {
       window.parent.postMessage(Object.assign({
@@ -370,10 +372,11 @@ def _get_browser_uploader_component():
       if (event.data && event.data.type === "streamlit:render") {
         const args = event.data.args || {};
         document.getElementById("lbl").textContent = args.label || "";
-        document.getElementById("btn").textContent = args.button_text || "Scegli foto";
+        document.getElementById("btn").textContent = args.button_text || "Scegli file";
         cfg.maxSide = args.max_side || 1600;
         cfg.maxFiles = args.max_files || 1;
         cfg.quality = args.quality || 0.88;
+        cfg.outputFormat = args.output_format || "image/jpeg";
         const inp = document.getElementById("fileInput");
         if (cfg.maxFiles > 1) {
           inp.setAttribute("multiple", "multiple");
@@ -387,7 +390,7 @@ def _get_browser_uploader_component():
     sendToStreamlit("streamlit:componentReady", { apiVersion: 1 });
     sendToStreamlit("streamlit:setFrameHeight", { height: 108 });
 
-    function compressFile(file, maxSide, quality) {
+    function compressFile(file, maxSide, quality, outputFormat) {
       return new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = (e) => {
@@ -408,8 +411,11 @@ def _get_browser_uploader_component():
             canvas.width = w;
             canvas.height = h;
             const ctx = canvas.getContext("2d");
+            ctx.clearRect(0, 0, w, h);
             ctx.drawImage(img, 0, 0, w, h);
-            const dataUrl = canvas.toDataURL("image/jpeg", quality);
+            const dataUrl = outputFormat === "image/png"
+              ? canvas.toDataURL("image/png")
+              : canvas.toDataURL("image/jpeg", quality);
             resolve({
               name: file.name,
               data: dataUrl.split(",")[1],
@@ -428,15 +434,15 @@ def _get_browser_uploader_component():
       const files = Array.from(ev.target.files || []).slice(0, cfg.maxFiles);
       if (!files.length) return;
       const statusEl = document.getElementById("status");
-      statusEl.textContent = "Ridimensionamento foto in corso...";
+      statusEl.textContent = "Ridimensionamento in corso...";
       try {
         const results = [];
         for (const f of files) {
-          const item = await compressFile(f, cfg.maxSide, cfg.quality);
+          const item = await compressFile(f, cfg.maxSide, cfg.quality, cfg.outputFormat);
           results.push(item);
         }
         const totalKb = results.reduce((acc, r) => acc + r.kb, 0);
-        statusEl.textContent = "Caricate " + results.length + " foto (" + totalKb + " KB totali)";
+        statusEl.textContent = "Pronti " + results.length + " file (" + totalKb + " KB totali)";
         sendToStreamlit("streamlit:setComponentValue", {
           value: {
             id: Date.now(),
@@ -452,7 +458,7 @@ def _get_browser_uploader_component():
 </html>"""
     with open(index_path, "w", encoding="utf-8") as f:
         f.write(html_code)
-    return components.declare_component("kardio_client_uploader", path=comp_dir)
+    return components.declare_component("kardio_client_uploader_v2", path=comp_dir)
 
 
 def client_resized_uploader(
@@ -461,11 +467,12 @@ def client_resized_uploader(
     max_side: int = 1600,
     max_files: int = 1,
     quality: float = 0.88,
+    output_format: str = "image/jpeg",
     key: str = "client_up",
 ) -> tuple[int | None, list[bytes]]:
     """
     Ridimensiona le immagini direttamente nel browser del telefono/tablet prima
-    di inviarle al server, evitando cadute di connessione su foto da 8-15 MB.
+    di inviarle al server, mantenendo PNG trasparente se output_format='image/png'.
     """
     comp_fn = _get_browser_uploader_component()
     res = comp_fn(
@@ -474,6 +481,7 @@ def client_resized_uploader(
         max_side=max_side,
         max_files=max_files,
         quality=quality,
+        output_format=output_format,
         key=key,
         default=None,
     )
@@ -1250,6 +1258,7 @@ def render_media_and_colors(t_media, t_colori):
             button_text="Scegli Sfondo (Auto-ridimensionato)",
             max_side=1600,
             max_files=1,
+            output_format="image/jpeg",
             key="mob_bg_up",
         )
         if mob_bg and bg_token != st.session_state["mobile_bg_token"]:
@@ -1293,6 +1302,7 @@ def render_media_and_colors(t_media, t_colori):
             button_text="Scegli da 1 a 3 Foto (Auto-ridimensionate)",
             max_side=900,
             max_files=3,
+            output_format="image/jpeg",
             key="mob_subj_up",
         )
         if mob_subjs and subj_token != st.session_state["mobile_subj_token"]:
@@ -1421,7 +1431,32 @@ def render_media_and_colors(t_media, t_colori):
 
         st.divider()
         st.markdown("**3. Logo / Marchio**")
-        logo_file = st.file_uploader("Carica Logo (PNG trasparente)", key="logo_up")
+        logo_token, mob_logo = client_resized_uploader(
+            label="Caricamento rapido Logo da Smartphone / Tablet (mantiene trasparenza)",
+            button_text="Scegli Logo (PNG trasparente)",
+            max_side=600,
+            max_files=1,
+            output_format="image/png",
+            key="mob_logo_up",
+        )
+        if mob_logo and logo_token != st.session_state["mobile_logo_token"]:
+            st.session_state["mobile_logo_token"] = logo_token
+            st.session_state["mobile_logo_bytes"] = mob_logo[0]
+
+        if st.session_state["mobile_logo_bytes"] is not None:
+            if st.button("Rimuovi logo caricato", width="stretch", key="rm_mob_logo"):
+                st.session_state["mobile_logo_bytes"] = None
+                st.rerun()
+
+        with st.expander("Oppure carica logo originale da PC"):
+            logo_file_pc = st.file_uploader("Carica Logo (PNG trasparente)", key="logo_up")
+
+        logo_file = (
+            st.session_state["mobile_logo_bytes"]
+            if st.session_state["mobile_logo_bytes"] is not None
+            else logo_file_pc
+        )
+
         if logo_file is not None:
             if open_uploaded_image(logo_file, max_side=600) is None:
                 st.error("Formato logo non supportato. Usa PNG o WEBP.")
