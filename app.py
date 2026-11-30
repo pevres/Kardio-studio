@@ -1,3 +1,4 @@
+
 import base64
 import hmac
 import io
@@ -262,7 +263,7 @@ if not st.session_state.get("_kardio_initialized", False):
 
 
 def apply_quick_layout_preset(preset_name: str):
-    """Applica con un clic uno dei 3 layout preimpostati."""
+    """Applica con un clic uno dei 3 layout preimpostati (eseguita tramite on_click)."""
     if preset_name == "Editoriale Classico":
         st.session_state["template"] = "Dichiarazione / Citazione"
         st.session_state["bar_width"] = 22
@@ -1499,8 +1500,11 @@ def build_multi_format_zip(cfg: dict) -> bytes:
     return zip_buffer.getvalue()
 
 
-def auto_extract_from_press_release(raw_text: str):
-    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", raw_text.strip()) if s.strip()]
+def handle_auto_extract_press_release():
+    raw_text = st.session_state.get("raw_press_input", "").strip()
+    if not raw_text:
+        return
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", raw_text) if s.strip()]
     if not sentences:
         return
     first = sentences[0]
@@ -1947,10 +1951,15 @@ with controls_container:
                 "Editoriale Classico",
                 "Card Dato / Statistica",
             ],
+            key="quick_preset_selector",
         )
-        if qp2.button("Applica Stile", width="stretch", key="apply_quick_style_btn"):
-            apply_quick_layout_preset(chosen_preset)
-            st.rerun()
+        qp2.button(
+            "Applica Stile",
+            width="stretch",
+            key="apply_quick_style_btn",
+            on_click=apply_quick_layout_preset,
+            args=(chosen_preset,),
+        )
 
         st.divider()
 
@@ -1990,18 +1999,25 @@ with controls_container:
         )
         author = st.text_input("Firma / Autore / Brand", key="author")
 
-        if st.button("Ripristina testi e colori di esempio", width="stretch", key="reset_demo_btn"):
-            reset_to_defaults()
-            st.rerun()
+        st.button(
+            "Ripristina testi e colori di esempio",
+            width="stretch",
+            key="reset_demo_btn",
+            on_click=reset_to_defaults,
+        )
 
         with st.expander("Importa da testo lungo"):
-            raw_press = st.text_area(
+            st.text_area(
                 "Incolla 2-3 frasi per dividerle automaticamente in titolo e sottotitolo",
                 height=85,
+                key="raw_press_input",
             )
-            if st.button("Applica testo importato", width="stretch") and raw_press.strip():
-                auto_extract_from_press_release(raw_press)
-                st.rerun()
+            st.button(
+                "Applica testo importato",
+                width="stretch",
+                key="apply_raw_press_btn",
+                on_click=handle_auto_extract_press_release,
+            )
 
     with t_dimensioni:
         preset_format = st.selectbox(
