@@ -1110,13 +1110,11 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
     reserve_footer = cfg.get("collage_reserve_footer", True) and has_footer_content and ("basso" in subj_layout)
     footer_reserved_h = (H - footer_y + int(22 * scale)) if reserve_footer else 0
 
-    collage_top_bound = None
     collage_bottom_bound = None
 
     if subjects and is_full_bleed_cols:
         count = len(subjects)
         collage_gap = max(0, int(cfg.get("subject_gap", 6) * scale))
-        # Scala l'altezza del collage proporzionalmente al formato (1:1 -> 4:5 -> 9:16)
         raw_collage_h = int(cfg["subject_size"] * height_scale)
         max_avail_h = max(80, H - footer_reserved_h)
         collage_h = max(80, min(max_avail_h, raw_collage_h))
@@ -1124,7 +1122,6 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
         tile_w = max(40, (W - total_gaps) // count)
         collage_y = (H - footer_reserved_h - collage_h) if "basso" in subj_layout else 0
 
-        collage_top_bound = collage_y
         collage_bottom_bound = collage_y + collage_h
 
         draw.rectangle([0, collage_y, W, collage_y + collage_h], fill=cfg["bg_color"])
@@ -1160,7 +1157,6 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
         row_h = max(40, (total_block_h - total_gaps) // count)
         collage_y = (H - footer_reserved_h - total_block_h) if "basso" in subj_layout else 0
 
-        collage_top_bound = collage_y
         collage_bottom_bound = collage_y + total_block_h
 
         draw.rectangle([0, collage_y, W, collage_y + total_block_h], fill=cfg["bg_color"])
@@ -1257,8 +1253,6 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
 
     # 6. CALCOLO ALTEZZA BLOCCO E ALLINEAMENTO VERTICALE
     bottom_limit = footer_y - (int(48 * scale) if cfg["show_footer_line"] else int(24 * scale))
-    if subjects and is_full_bleed_collage and "basso" in subj_layout and collage_top_bound is not None:
-        bottom_limit = min(bottom_limit, collage_top_bound - int(20 * scale))
 
     _, subjects_group_h = compute_subjects_geometry(
         subjects=subjects if (subjects and not side_column_mode and not is_full_bleed_collage) else [],
@@ -1283,9 +1277,15 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
     if cfg["template"] == "Dato & Numeri" and cfg["big_number"]:
         block_h += int(s_number * 1.25)
     if cfg["headline"]:
-        block_h += measure_highlighted_text_height(
+        raw_head_h = measure_highlighted_text_height(
             draw, cfg["headline"], f_head, content_max_w, cfg["line_spacing"]
-        ) + int(s_head * 0.5)
+        )
+        bbox_ag = draw.textbbox((0, 0), "Ag", font=f_head)
+        raw_line_h = bbox_ag[3] - bbox_ag[1]
+        extra_last_line = max(0, int(raw_line_h * cfg["line_spacing"]) - raw_line_h)
+        block_h += max(raw_line_h, raw_head_h - extra_last_line)
+        if cfg["subtext"]:
+            block_h += int(s_head * 0.5)
     if cfg["subtext"]:
         sub_w_est = content_max_w if side_column_mode else (W - 2 * pad)
         block_h += measure_highlighted_text_height(draw, cfg["subtext"], f_sub, sub_w_est, 1.3)
@@ -1294,11 +1294,14 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
         block_h += int(pad * 0.45) + subjects_group_h
 
     v_align = cfg.get("vertical_align", "Centrato")
-    available_h = max(0, bottom_limit - y)
-    if v_align == "Centrato" and block_h < available_h:
-        y += (available_h - block_h) // 2
-    elif v_align == "In basso" and block_h < available_h:
-        y += available_h - block_h
+    if v_align == "Centrato":
+        top_ref = top_limit if (logo_img is not None and cfg["logo_position"].startswith("In alto")) else 0
+        bottom_ref = footer_y if has_footer_content else H
+        y = max(top_limit, top_ref + (bottom_ref - top_ref - block_h) // 2)
+    elif v_align == "In basso":
+        available_h = max(0, bottom_limit - y)
+        if block_h < available_h:
+            y += available_h - block_h
 
     y += int(cfg.get("vertical_offset", 0) * scale)
     y = max(int(24 * scale), min(H - int(80 * scale), y))
