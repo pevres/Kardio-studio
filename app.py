@@ -345,7 +345,7 @@ def export_brand_kit_json() -> str:
 @st.cache_resource
 def _get_browser_uploader_component():
     """Crea una sola volta il componente bidirezionale per il ridimensionamento lato browser."""
-    comp_dir = os.path.join("/tmp", "kardio_client_uploader_v2")
+    comp_dir = os.path.join("/tmp", "kardio_client_uploader_v3")
     os.makedirs(comp_dir, exist_ok=True)
     index_path = os.path.join(comp_dir, "index.html")
     html_code = """<!DOCTYPE html>
@@ -381,8 +381,8 @@ def _get_browser_uploader_component():
 </head>
 <body>
   <div class="box">
-    <div id="lbl" class="lbl"></div>
-    <label id="btn" class="btn" for="fileInput"></label>
+    <div id="lbl" class="lbl">Caricamento rapido da Smartphone / Tablet</div>
+    <label id="btn" class="btn" for="fileInput">Scegli Immagine (Auto-ridimensionata)</label>
     <input id="fileInput" type="file" accept="image/*" />
     <div id="status" class="status">Ottimizzazione automatica sul dispositivo prima dell'invio</div>
   </div>
@@ -396,27 +396,31 @@ def _get_browser_uploader_component():
       }, data), "*");
     }
 
+    function applyArgs(args) {
+      if (!args) return;
+      if (args.label) document.getElementById("lbl").textContent = args.label;
+      if (args.button_text) document.getElementById("btn").textContent = args.button_text;
+      cfg.maxSide = args.max_side || 1800;
+      cfg.maxFiles = args.max_files || 1;
+      cfg.quality = args.quality || 0.90;
+      cfg.outputFormat = args.output_format || "image/jpeg";
+      const inp = document.getElementById("fileInput");
+      if (cfg.maxFiles > 1) {
+        inp.setAttribute("multiple", "multiple");
+      } else {
+        inp.removeAttribute("multiple");
+      }
+      sendToStreamlit("streamlit:setFrameHeight", { height: 112 });
+    }
+
     window.addEventListener("message", (event) => {
       if (event.data && event.data.type === "streamlit:render") {
-        const args = event.data.args || {};
-        document.getElementById("lbl").textContent = args.label || "";
-        document.getElementById("btn").textContent = args.button_text || "Scegli file";
-        cfg.maxSide = args.max_side || 1800;
-        cfg.maxFiles = args.max_files || 1;
-        cfg.quality = args.quality || 0.90;
-        cfg.outputFormat = args.output_format || "image/jpeg";
-        const inp = document.getElementById("fileInput");
-        if (cfg.maxFiles > 1) {
-          inp.setAttribute("multiple", "multiple");
-        } else {
-          inp.removeAttribute("multiple");
-        }
-        sendToStreamlit("streamlit:setFrameHeight", { height: 108 });
+        applyArgs(event.data.args);
       }
     });
 
     sendToStreamlit("streamlit:componentReady", { apiVersion: 1 });
-    sendToStreamlit("streamlit:setFrameHeight", { height: 108 });
+    sendToStreamlit("streamlit:setFrameHeight", { height: 112 });
 
     function compressFile(file, maxSide, quality, outputFormat) {
       return new Promise((resolve, reject) => {
@@ -486,7 +490,7 @@ def _get_browser_uploader_component():
 </html>"""
     with open(index_path, "w", encoding="utf-8") as f:
         f.write(html_code)
-    return components.declare_component("kardio_client_uploader_v2", path=comp_dir)
+    return components.declare_component("kardio_client_uploader_v3", path=comp_dir)
 
 
 def client_resized_uploader(
@@ -1635,8 +1639,8 @@ def render_media_and_colors(t_media, t_colori):
         st.divider()
         st.markdown("**3. Logo / Marchio**")
         logo_token, mob_logo = client_resized_uploader(
-            label="Caricamento rapido Logo da Smartphone / Tablet (mantiene trasparenza)",
-            button_text="Scegli Logo (PNG trasparente)",
+            label="Caricamento rapido da Smartphone / Tablet (mantiene trasparenza)",
+            button_text="Scegli Logo (Auto-ridimensionato)",
             max_side=800,
             max_files=1,
             output_format="image/png",
@@ -1651,7 +1655,7 @@ def render_media_and_colors(t_media, t_colori):
                 st.session_state["mobile_logo_bytes"] = None
                 st.rerun()
 
-        with st.expander("Oppure carica logo originale da PC"):
+        with st.expander("Oppure carica file originale da PC"):
             logo_file_pc = st.file_uploader("Carica Logo (PNG trasparente)", key="logo_up")
 
         logo_file = (
