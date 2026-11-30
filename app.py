@@ -163,13 +163,13 @@ st.markdown(
     }
 
     /* Nasconde solo l'icona di GitHub nella toolbar superiore */
-    [data-testid="stToolbar"] a[href*="github.com"],
-    [data-testid="stToolbar"] button[title*="GitHub"],
-    [data-testid="stToolbar"] button[aria-label*="GitHub"],
-    [data-testid="stToolbar"] [data-testid="stActionButton"]:has(a[href*="github.com"]),
-    [data-testid="stToolbar"] [data-testid="stActionButton"]:has(svg path[d^="M12 0C5.37"]),
-    [data-testid="stToolbar"] [data-testid="stActionButton"]:has(svg path[d^="M8 0C3.58"]),
-    [data-testid="stToolbar"] [data-testid="stActionButton"]:has(svg path[d^="M12 .297"]) {
+    [data-testid="stToolbar"] a[href*="github"],
+    [data-testid="stToolbar"] [title*="GitHub" i],
+    [data-testid="stToolbar"] [aria-label*="GitHub" i],
+    [data-testid="stToolbar"] *:has(> a[href*="github"]),
+    [data-testid="stToolbar"] *:has(> [title*="GitHub" i]),
+    [data-testid="stToolbar"] *:has(> [aria-label*="GitHub" i]),
+    [data-testid="stToolbarActions"] > div:nth-child(4) {
         display: none !important;
     }
     </style>
@@ -188,6 +188,10 @@ DEFAULT_STATE = {
     "headline": "Trasforma ogni idea in una *card visiva* pronta per i social in pochi secondi.",
     "subtext": "Personalizza testi, colori, foto e formati per comunicare con chiarezza su ogni canale.",
     "author": "Nome Autore • Brand o Progetto",
+    "headline_banner": False,
+    "headline_banner_full_width": False,
+    "headline_banner_pad_x": 32,
+    "headline_banner_pad_y": 18,
     "size_headline": 64,
     "size_subtext": 34,
     "size_kicker": 28,
@@ -294,6 +298,10 @@ def handle_apply_palette(bg_p: str, acc_p: str, txt_p: str):
 def export_brand_kit_json() -> str:
     kit_keys = [
         "author",
+        "headline_banner",
+        "headline_banner_full_width",
+        "headline_banner_pad_x",
+        "headline_banner_pad_y",
         "size_headline",
         "size_subtext",
         "size_kicker",
@@ -379,7 +387,7 @@ def _get_browser_uploader_component():
     <div id="status" class="status">Ottimizzazione automatica sul dispositivo prima dell'invio</div>
   </div>
   <script>
-    let cfg = { maxSide: 1600, maxFiles: 1, quality: 0.88, outputFormat: "image/jpeg" };
+    let cfg = { maxSide: 1800, maxFiles: 1, quality: 0.90, outputFormat: "image/jpeg" };
 
     function sendToStreamlit(type, data) {
       window.parent.postMessage(Object.assign({
@@ -393,9 +401,9 @@ def _get_browser_uploader_component():
         const args = event.data.args || {};
         document.getElementById("lbl").textContent = args.label || "";
         document.getElementById("btn").textContent = args.button_text || "Scegli file";
-        cfg.maxSide = args.max_side || 1600;
+        cfg.maxSide = args.max_side || 1800;
         cfg.maxFiles = args.max_files || 1;
-        cfg.quality = args.quality || 0.88;
+        cfg.quality = args.quality || 0.90;
         cfg.outputFormat = args.output_format || "image/jpeg";
         const inp = document.getElementById("fileInput");
         if (cfg.maxFiles > 1) {
@@ -484,9 +492,9 @@ def _get_browser_uploader_component():
 def client_resized_uploader(
     label: str,
     button_text: str,
-    max_side: int = 1600,
+    max_side: int = 1800,
     max_files: int = 1,
-    quality: float = 0.88,
+    quality: float = 0.90,
     output_format: str = "image/jpeg",
     key: str = "client_up",
 ) -> tuple[int | None, list[bytes]]:
@@ -590,7 +598,7 @@ def _decode_image_bytes(raw_bytes: bytes, max_side: int) -> Image.Image | None:
         return None
 
 
-def open_uploaded_image(source, max_side: int = 1600) -> Image.Image | None:
+def open_uploaded_image(source, max_side: int = 1800) -> Image.Image | None:
     """Accetta sia UploadedFile di Streamlit sia bytes già compressi dal browser."""
     if source is None:
         return None
@@ -647,17 +655,18 @@ def draw_text_with_optional_shadow(
     draw.text((x, y), text, font=font, fill=fill)
 
 
-def measure_highlighted_text_height(
+def measure_highlighted_text_metrics(
     draw: ImageDraw.ImageDraw,
     text: str,
     font: ImageFont.FreeTypeFont,
     max_width: int,
     line_spacing: float = 1.2,
-) -> int:
+) -> tuple[int, int]:
+    """Restituisce (altezza_totale, larghezza_massima_riga)."""
     if not text:
-        return 0
+        return 0, 0
     words = text.split()
-    lines = 0
+    lines_w = []
     current_line = []
     current_w = 0
     space_w = draw.textbbox((0, 0), " ", font=font)[2]
@@ -666,18 +675,30 @@ def measure_highlighted_text_height(
         clean_w = w.replace("*", "")
         w_width = draw.textbbox((0, 0), clean_w, font=font)[2]
         if current_line and (current_w + space_w + w_width > max_width):
-            lines += 1
+            lines_w.append(current_w)
             current_line = [w]
             current_w = w_width
         else:
             current_line.append(w)
             current_w += (space_w if len(current_line) > 1 else 0) + w_width
     if current_line:
-        lines += 1
+        lines_w.append(current_w)
 
     bbox = draw.textbbox((0, 0), "Ag", font=font)
     line_h = int((bbox[3] - bbox[1]) * line_spacing)
-    return lines * line_h
+    max_line_w = max(lines_w) if lines_w else 0
+    return len(lines_w) * line_h, max_line_w
+
+
+def measure_highlighted_text_height(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    font: ImageFont.FreeTypeFont,
+    max_width: int,
+    line_spacing: float = 1.2,
+) -> int:
+    h, _ = measure_highlighted_text_metrics(draw, text, font, max_width, line_spacing)
+    return h
 
 
 def draw_highlighted_text(
@@ -693,6 +714,7 @@ def draw_highlighted_text(
     align: str = "Sinistra",
     shadow: bool = False,
     shadow_offset: int = 3,
+    force_single_color: bool = False,
 ) -> int:
     words = text.split()
     lines = []
@@ -732,7 +754,7 @@ def draw_highlighted_text(
                 in_highlight = True
 
             clean_token = token.strip("*")
-            color = highlight_color if in_highlight else base_color
+            color = base_color if force_single_color else (highlight_color if in_highlight else base_color)
 
             draw_text_with_optional_shadow(
                 draw,
@@ -870,7 +892,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
     img = Image.new("RGBA", (W, H), cfg["bg_color"])
 
     # 1. IMMAGINE DI SFONDO
-    bg = open_uploaded_image(cfg["bg_image"], max_side=1600)
+    bg = open_uploaded_image(cfg["bg_image"], max_side=1800)
     if bg is not None:
         if cfg["bg_grayscale"]:
             gray = ImageOps.grayscale(bg)
@@ -893,37 +915,13 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
 
     draw = ImageDraw.Draw(img)
 
-    # 2. BARRA LATERALE ACCENTO
-    if cfg["bar_width"] > 0:
-        draw.rectangle([0, 0, int(cfg["bar_width"] * scale), H], fill=cfg["accent_color"])
-
-    # 3. LOGO
-    logo_img = None
-    logo_h_scaled = int(cfg["logo_height"] * scale)
-    raw_logo = open_uploaded_image(cfg["logo_file"], max_side=600)
-    if raw_logo is not None:
-        target_w = int(raw_logo.width * (logo_h_scaled / raw_logo.height))
-        logo_img = raw_logo.resize((target_w, logo_h_scaled), Image.Resampling.LANCZOS)
-
-    is_tall = (H / W) >= 1.5
-    top_limit = int(H * 0.14) if is_tall else pad
-
-    if logo_img is not None and cfg["logo_position"].startswith("In alto"):
-        top_logo_y = pad
-        lx = pad if "sinistra" in cfg["logo_position"] else (W - pad - logo_img.width)
-        img.paste(logo_img, (lx, top_logo_y), logo_img)
-        top_limit = max(top_limit, top_logo_y + logo_img.height + int(pad * 0.45))
-
-    y = top_limit
-
-    # 4. PARAMETRI FOTO SOGGETTO / RITRATTI (FINO A 3)
+    # 2. FOTO SOGGETTO / RITRATTI (FINO A 3) - MODALITÀ COLLAGE A TUTTA LARGHEZZA (STILE RASSEGNA STAMPA)
     subjects = []
     for f in (cfg.get("subject_files") or [])[:3]:
-        opened = open_uploaded_image(f, max_side=900)
+        opened = open_uploaded_image(f, max_side=1400)
         if opened is not None:
             subjects.append(opened)
 
-    content_max_w = W - (2 * pad)
     subj_layout = cfg.get("subject_layout", "Orizzontale")
     subj_pos = cfg.get("subject_position", "Sopra i testi")
     subj_shape = cfg.get("subject_shape", "Cerchio")
@@ -946,12 +944,75 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
         cfg.get("s3_cy", cfg.get("subject_crop_y", 0.35)),
     ]
 
-    if len(subjects) > 1 and subj_layout != "Verticale":
+    is_full_bleed_collage = subj_layout in (
+        "Collage a tutta larghezza (basso)",
+        "Collage a tutta larghezza (alto)",
+    )
+
+    if subjects and is_full_bleed_collage:
+        count = len(subjects)
+        collage_gap = max(0, int(cfg.get("subject_gap", 6) * scale))
+        collage_h = max(80, min(H, sw_scaled))
+        total_gaps = collage_gap * (count - 1)
+        tile_w = max(40, (W - total_gaps) // count)
+        collage_y = (H - collage_h) if "basso" in subj_layout else 0
+
+        # Sfondo separatore tra le foto del collage (colore sfondo card)
+        draw.rectangle([0, collage_y, W, collage_y + collage_h], fill=cfg["bg_color"])
+
+        collage_positions = []
+        for idx in range(count):
+            dx, dy = indiv_offsets[idx]
+            tx = idx * (tile_w + collage_gap) + dx
+            # L'ultima tessera copre eventuali pixel residui fino al bordo destro W
+            tw = (W - idx * (tile_w + collage_gap)) if idx == count - 1 else tile_w
+            ty = collage_y + dy
+            collage_positions.append((tx, ty, tw, collage_h))
+
+        draw_subjects_group(
+            img=img,
+            draw=draw,
+            subjects=subjects,
+            positions=collage_positions,
+            shape="Quadrato",
+            border=0,
+            zoom=zoom_val,
+            crop_x=crop_x_val,
+            indiv_crop_y=indiv_crop_y,
+            accent_color=cfg["accent_color"],
+        )
+
+    # 3. BARRA LATERALE ACCENTO
+    if cfg["bar_width"] > 0:
+        draw.rectangle([0, 0, int(cfg["bar_width"] * scale), H], fill=cfg["accent_color"])
+
+    # 4. LOGO
+    logo_img = None
+    logo_h_scaled = int(cfg["logo_height"] * scale)
+    raw_logo = open_uploaded_image(cfg["logo_file"], max_side=800)
+    if raw_logo is not None:
+        target_w = int(raw_logo.width * (logo_h_scaled / raw_logo.height))
+        logo_img = raw_logo.resize((target_w, logo_h_scaled), Image.Resampling.LANCZOS)
+
+    is_tall = (H / W) >= 1.5
+    top_limit = int(H * 0.14) if is_tall else pad
+
+    if logo_img is not None and cfg["logo_position"].startswith("In alto"):
+        top_logo_y = pad
+        lx = pad if "sinistra" in cfg["logo_position"] else (W - pad - logo_img.width)
+        img.paste(logo_img, (lx, top_logo_y), logo_img)
+        top_limit = max(top_limit, top_logo_y + logo_img.height + int(pad * 0.45))
+
+    y = top_limit
+    content_max_w = W - (2 * pad)
+
+    if len(subjects) > 1 and subj_layout not in ("Verticale",) and not is_full_bleed_collage:
         max_fit_sw = (content_max_w - (len(subjects) - 1) * gap_scaled) // len(subjects)
         sw_scaled = max(60, min(sw_scaled, max_fit_sw))
 
     side_column_mode = (
         len(subjects) >= 1
+        and not is_full_bleed_collage
         and cfg["subject_side_by_side"]
         and not is_tall
         and (len(subjects) == 1 or subj_layout == "Verticale")
@@ -1009,7 +1070,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
     bottom_limit = footer_y - (48 if cfg["show_footer_line"] else 24)
 
     _, subjects_group_h = compute_subjects_geometry(
-        subjects=subjects if (subjects and not side_column_mode) else [],
+        subjects=subjects if (subjects and not side_column_mode and not is_full_bleed_collage) else [],
         box_x=pad,
         box_y=0,
         box_w=content_max_w,
@@ -1023,7 +1084,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
     )
 
     block_h = 0
-    if subjects and not side_column_mode and subj_pos == "Sopra i testi":
+    if subjects and not side_column_mode and not is_full_bleed_collage and subj_pos == "Sopra i testi":
         block_h += subjects_group_h + int(pad * 0.45)
 
     if cfg["kicker"]:
@@ -1038,7 +1099,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
         sub_w_est = content_max_w if side_column_mode else (W - 2 * pad)
         block_h += measure_highlighted_text_height(draw, cfg["subtext"], f_sub, sub_w_est, 1.3)
 
-    if subjects and not side_column_mode and subj_pos == "Sotto i testi":
+    if subjects and not side_column_mode and not is_full_bleed_collage and subj_pos == "Sotto i testi":
         block_h += int(pad * 0.45) + subjects_group_h
 
     v_align = cfg.get("vertical_align", "Centrato")
@@ -1055,8 +1116,8 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
     if side_column_mode and h_align == "Destra":
         base_x += sw_scaled + int(pad * 0.5)
 
-    # Disegno foto se posizionate SOPRA i testi
-    if subjects and not side_column_mode and subj_pos == "Sopra i testi":
+    # Disegno foto standard se posizionate SOPRA i testi
+    if subjects and not side_column_mode and not is_full_bleed_collage and subj_pos == "Sopra i testi":
         positions, drawn_h = compute_subjects_geometry(
             subjects=subjects,
             box_x=base_x,
@@ -1121,8 +1182,38 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
         )
         y += int(s_number * 1.25)
 
-    # 9. TITOLO PRINCIPALE
+    # 9. TITOLO PRINCIPALE (CON EVENTUALE BANNER PIENO COLORATO)
     if cfg["headline"]:
+        use_banner = cfg.get("headline_banner", False)
+        head_h, head_max_line_w = measure_highlighted_text_metrics(
+            draw, cfg["headline"], f_head, content_max_w, cfg["line_spacing"]
+        )
+        if use_banner:
+            b_pad_x = int(cfg.get("headline_banner_pad_x", 32) * scale)
+            b_pad_y = int(cfg.get("headline_banner_pad_y", 18) * scale)
+            # Compensa la spaziatura inferiore dell'ultima riga per centrare verticalmente il testo nella fascia
+            bbox_ag = draw.textbbox((0, 0), "Ag", font=f_head)
+            raw_line_h = bbox_ag[3] - bbox_ag[1]
+            spaced_line_h = int(raw_line_h * cfg["line_spacing"])
+            extra_bottom = max(0, spaced_line_h - raw_line_h)
+            visual_text_h = max(raw_line_h, head_h - extra_bottom)
+
+            if cfg.get("headline_banner_full_width", False):
+                bx1, bx2 = 0, W
+            else:
+                if h_align == "Centrato":
+                    tx_start = base_x + max(0, (content_max_w - head_max_line_w) // 2)
+                elif h_align == "Destra":
+                    tx_start = base_x + max(0, content_max_w - head_max_line_w)
+                else:
+                    tx_start = base_x
+                bx1 = max(0, tx_start - b_pad_x)
+                bx2 = min(W, tx_start + head_max_line_w + b_pad_x)
+
+            by1 = max(0, y - b_pad_y)
+            by2 = min(H, y + visual_text_h + b_pad_y)
+            draw.rectangle([bx1, by1, bx2, by2], fill=cfg["accent_color"])
+
         y = draw_highlighted_text(
             draw=draw,
             text=cfg["headline"],
@@ -1134,8 +1225,9 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
             max_width=content_max_w,
             line_spacing=cfg["line_spacing"],
             align=h_align,
-            shadow=shadow_on,
+            shadow=False if use_banner else shadow_on,
             shadow_offset=shadow_off,
+            force_single_color=use_banner,
         )
         y += int(s_head * 0.5)
 
@@ -1160,8 +1252,8 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
             shadow_offset=shadow_off,
         )
 
-    # Disegno foto se posizionate SOTTO i testi
-    if subjects and not side_column_mode and subj_pos == "Sotto i testi":
+    # Disegno foto standard se posizionate SOTTO i testi
+    if subjects and not side_column_mode and not is_full_bleed_collage and subj_pos == "Sotto i testi":
         y += int(pad * 0.45)
         positions, _ = compute_subjects_geometry(
             subjects=subjects,
@@ -1211,9 +1303,12 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
             if (logo_img and "basso" in cfg["logo_position"])
             else 0
         )
+        author_x = pad
+        if logo_img is not None and cfg["logo_position"] == "In basso a sinistra":
+            author_x = pad + logo_img.width + int(24 * scale)
         draw_text_with_optional_shadow(
             draw,
-            (pad, text_y),
+            (author_x, text_y),
             cfg["author"],
             font=f_author,
             fill=cfg["text_color"],
@@ -1276,7 +1371,7 @@ def render_media_and_colors(t_media, t_colori):
         bg_token, mob_bg = client_resized_uploader(
             label="Caricamento rapido da Smartphone / Tablet",
             button_text="Scegli Sfondo (Auto-ridimensionato)",
-            max_side=1600,
+            max_side=1800,
             max_files=1,
             output_format="image/jpeg",
             key="mob_bg_up",
@@ -1300,7 +1395,7 @@ def render_media_and_colors(t_media, t_colori):
         )
 
         if bg_image is not None:
-            if open_uploaded_image(bg_image, max_side=1600) is None:
+            if open_uploaded_image(bg_image, max_side=1800) is None:
                 st.error("Formato immagine non supportato. Usa JPG, PNG o WEBP.")
             m1, m2, m3 = st.columns(3)
             overlay_opacity = m1.slider("Oscuramento", 0.0, 0.95, 0.75)
@@ -1316,11 +1411,11 @@ def render_media_and_colors(t_media, t_colori):
             bg_zoom, bg_offset_x, bg_offset_y = 1.0, 0.5, 0.5
 
         st.divider()
-        st.markdown("**2. Foto Soggetto / Ritratti (fino a 3)**")
+        st.markdown("**2. Foto Soggetto / Ritratti / Collage (fino a 3)**")
         subj_token, mob_subjs = client_resized_uploader(
             label="Caricamento rapido da Smartphone / Tablet (1–3 foto)",
             button_text="Scegli da 1 a 3 Foto (Auto-ridimensionate)",
-            max_side=900,
+            max_side=1400,
             max_files=3,
             output_format="image/jpeg",
             key="mob_subj_up",
@@ -1356,7 +1451,7 @@ def render_media_and_colors(t_media, t_colori):
                 st.warning("Verranno utilizzate le prime 3 foto caricate.")
                 subject_files = subject_files[:3]
             for f in subject_files:
-                if open_uploaded_image(f, max_side=900) is None:
+                if open_uploaded_image(f, max_side=1400) is None:
                     st.error("Una delle immagini selezionate non è leggibile. Usa JPG, PNG o WEBP.")
 
             ly1, ly2 = st.columns(2)
@@ -1367,14 +1462,20 @@ def render_media_and_colors(t_media, t_colori):
                     "Verticale",
                     "Semicerchio (arco superiore)",
                     "Semicerchio (arco inferiore)",
+                    "Collage a tutta larghezza (basso)",
+                    "Collage a tutta larghezza (alto)",
                 ],
                 key="subject_layout",
+            )
+            is_collage_mode = subject_layout in (
+                "Collage a tutta larghezza (basso)",
+                "Collage a tutta larghezza (alto)",
             )
             if "Semicerchio" in subject_layout:
                 subject_arc_depth = ly2.slider(
                     "Curvatura arco (px)", 20, 220, step=5, key="subject_arc_depth"
                 )
-            elif len(subject_files) == 1 or subject_layout == "Verticale":
+            elif not is_collage_mode and (len(subject_files) == 1 or subject_layout == "Verticale"):
                 subject_side_by_side = ly2.checkbox(
                     "Affianca colonna al testo", key="subject_side_by_side"
                 )
@@ -1385,16 +1486,17 @@ def render_media_and_colors(t_media, t_colori):
             subject_side_by_side = st.session_state["subject_side_by_side"]
 
             sb1, sb2, sb3 = st.columns(3)
-            subject_size = sb1.slider("Dimensione / Diametro (px)", 100, 500, key="subject_size")
-            subject_gap = sb2.slider("Spazio tra foto (px)", 8, 90, key="subject_gap")
+            size_lbl = "Altezza collage (px)" if is_collage_mode else "Dimensione / Diametro (px)"
+            subject_size = sb1.slider(size_lbl, 100, 950, key="subject_size")
+            subject_gap = sb2.slider("Spazio tra foto (px)", 0, 90, key="subject_gap")
             subject_border = sb3.slider("Bordo foto (px)", 0, 18, key="subject_border")
 
             zm1, zm2, zm3 = st.columns(3)
             subject_zoom = zm1.slider(
-                "Zoom volto", 1.0, 2.5, step=0.05, key="subject_zoom"
+                "Zoom foto", 1.0, 2.5, step=0.05, key="subject_zoom"
             )
             subject_crop_y = zm2.slider(
-                "Centratura volto (alto/basso)",
+                "Inquadratura (alto/basso)",
                 0.0,
                 1.0,
                 step=0.05,
@@ -1402,27 +1504,31 @@ def render_media_and_colors(t_media, t_colori):
                 on_change=sync_global_crop_y,
             )
             subject_crop_x = zm3.slider(
-                "Centratura volto (sx/dx)",
+                "Inquadratura (sx/dx)",
                 0.0,
                 1.0,
                 step=0.05,
                 key="subject_crop_x",
             )
 
-            opt1, opt2 = st.columns(2)
-            subject_shape = opt1.selectbox(
-                "Forma foto",
-                ["Cerchio", "Quadrato", "Originale"],
-                key="subject_shape",
-            )
-            subject_position = opt2.selectbox(
-                "Posizione rispetto ai testi",
-                ["Sopra i testi", "Sotto i testi"],
-                key="subject_position",
-            )
+            if not is_collage_mode:
+                opt1, opt2 = st.columns(2)
+                subject_shape = opt1.selectbox(
+                    "Forma foto",
+                    ["Cerchio", "Quadrato", "Originale"],
+                    key="subject_shape",
+                )
+                subject_position = opt2.selectbox(
+                    "Posizione rispetto ai testi",
+                    ["Sopra i testi", "Sotto i testi"],
+                    key="subject_position",
+                )
+            else:
+                subject_shape = st.session_state["subject_shape"]
+                subject_position = st.session_state["subject_position"]
 
             with st.expander("Posizione e inquadratura singola foto (1, 2, 3)"):
-                st.caption("Sposta ogni singola foto rispetto alla disposizione scelta o regola l'altezza del viso:")
+                st.caption("Sposta ogni singola foto rispetto alla disposizione scelta o regola l'inquadratura verticale:")
                 for idx in range(len(subject_files)):
                     num = idx + 1
                     st.markdown(f"**Foto {num}**")
@@ -1434,7 +1540,7 @@ def render_media_and_colors(t_media, t_colori):
                         f"Sposta Y #{num} (px)", -400, 400, step=5, key=f"s{num}_dy"
                     )
                     c_cy.slider(
-                        f"Viso alto/basso #{num}", 0.0, 1.0, step=0.05, key=f"s{num}_cy"
+                        f"Alto/basso #{num}", 0.0, 1.0, step=0.05, key=f"s{num}_cy"
                     )
         else:
             subject_size = st.session_state["subject_size"]
@@ -1454,7 +1560,7 @@ def render_media_and_colors(t_media, t_colori):
         logo_token, mob_logo = client_resized_uploader(
             label="Caricamento rapido Logo da Smartphone / Tablet (mantiene trasparenza)",
             button_text="Scegli Logo (PNG trasparente)",
-            max_side=600,
+            max_side=800,
             max_files=1,
             output_format="image/png",
             key="mob_logo_up",
@@ -1478,13 +1584,18 @@ def render_media_and_colors(t_media, t_colori):
         )
 
         if logo_file is not None:
-            if open_uploaded_image(logo_file, max_side=600) is None:
+            if open_uploaded_image(logo_file, max_side=800) is None:
                 st.error("Formato logo non supportato. Usa PNG o WEBP.")
             lg1, lg2 = st.columns(2)
-            logo_height = lg1.slider("Altezza Logo (px)", 40, 260, key="logo_height")
+            logo_height = lg1.slider("Altezza Logo (px)", 40, 450, key="logo_height")
             logo_position = lg2.selectbox(
                 "Posizione Logo",
-                ["In basso a destra", "In alto a sinistra", "In alto a destra"],
+                [
+                    "In basso a destra",
+                    "In basso a sinistra",
+                    "In alto a sinistra",
+                    "In alto a destra",
+                ],
                 key="logo_position",
             )
         else:
@@ -1501,6 +1612,7 @@ def render_media_and_colors(t_media, t_colori):
                 "Blu Istituzionale",
                 "Verde Natura",
                 "Chiara Minimal",
+                "Rassegna Stampa (Giallo/Nero)",
             ],
         )
         presets = {
@@ -1508,6 +1620,7 @@ def render_media_and_colors(t_media, t_colori):
             "Blu Istituzionale": ("#0F172A", "#38BDF8", "#F8FAFC"),
             "Verde Natura": ("#064E3B", "#34D399", "#ECFDF5"),
             "Chiara Minimal": ("#F8FAFC", "#DC2626", "#0F172A"),
+            "Rassegna Stampa (Giallo/Nero)": ("#FFFFFF", "#FACC15", "#111827"),
         }
         bg_p, acc_p, txt_p = presets[palette]
         p_col2.button(
@@ -1669,6 +1782,16 @@ with controls_container:
             height=95,
             key="headline",
         )
+        headline_banner = st.checkbox(
+            "Banner colorato pieno dietro al messaggio principale",
+            key="headline_banner",
+        )
+        if headline_banner:
+            bn1, bn2, bn3 = st.columns(3)
+            bn1.checkbox("Fascia a tutta larghezza", key="headline_banner_full_width")
+            bn2.slider("Margine orizz. banner", 8, 90, key="headline_banner_pad_x")
+            bn3.slider("Margine vert. banner", 4, 60, key="headline_banner_pad_y")
+
         subtext = st.text_area(
             "Sottotitolo / Approfondimento",
             height=75,
@@ -1777,6 +1900,10 @@ config = {
     "kicker": kicker,
     "big_number": big_number,
     "headline": headline,
+    "headline_banner": headline_banner,
+    "headline_banner_full_width": st.session_state["headline_banner_full_width"],
+    "headline_banner_pad_x": st.session_state["headline_banner_pad_x"],
+    "headline_banner_pad_y": st.session_state["headline_banner_pad_y"],
     "subtext": subtext,
     "author": author,
     "size_headline": size_headline,
