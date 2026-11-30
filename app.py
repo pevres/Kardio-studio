@@ -220,6 +220,7 @@ DEFAULT_STATE = {
     "subject_layout": "Orizzontale",
     "subject_arc_depth": 70,
     "subject_position": "Sopra i testi",
+    "collage_reserve_footer": True,
     "s1_dx": 0,
     "s1_dy": 0,
     "s1_cy": 0.35,
@@ -300,19 +301,20 @@ def apply_quick_layout_preset(preset_name: str):
         st.session_state["line_spacing"] = 1.15
         st.session_state["horizontal_align"] = "Centrato"
         st.session_state["vertical_align"] = "Centrato"
-        st.session_state["vertical_offset"] = 10
+        st.session_state["vertical_offset"] = 0
         st.session_state["show_footer_line"] = False
-        st.session_state["bg_color"] = "#FFFFFF"
+        st.session_state["bg_color"] = "#18181B"
         st.session_state["accent_color"] = "#E11D48"
-        st.session_state["text_color"] = "#111827"
+        st.session_state["text_color"] = "#FAFAFA"
         st.session_state["bg_overlay_opacity"] = 0.0
         st.session_state["bg_fit_width"] = True
         st.session_state["bg_offset_y"] = 0.0
         st.session_state["subject_layout"] = "Collage a tutta larghezza (basso)"
-        st.session_state["subject_size"] = 520
+        st.session_state["subject_size"] = 430
         st.session_state["subject_gap"] = 6
-        st.session_state["logo_position"] = "In basso a sinistra"
-        st.session_state["logo_height"] = 135
+        st.session_state["collage_reserve_footer"] = True
+        st.session_state["logo_position"] = "In basso a destra"
+        st.session_state["logo_height"] = 95
         st.session_state["text_shadow"] = False
 
     elif preset_name == "Card Dato / Statistica":
@@ -408,6 +410,7 @@ def export_brand_kit_json() -> str:
         "subject_layout",
         "subject_arc_depth",
         "subject_position",
+        "collage_reserve_footer",
         "bg_color",
         "accent_color",
         "text_color",
@@ -735,9 +738,15 @@ def fit_width_canvas(
     offset_y: float = 0.0,
     zoom: float = 1.0,
 ) -> Image.Image:
-    """Adatta l'immagine all'intera larghezza W senza tagliare i bordi laterali (ideale per ritagli di giornale)."""
+    """
+    Adatta l'immagine alla larghezza W senza tagliare i bordi orizzontali su formati quadrati/orizzontali,
+    e su formati verticali (Portrait/Story) scala proporzionalmente l'altezza in modo che la parte
+    superiore della card non lasci bande vuote.
+    """
     canvas = Image.new("RGBA", (target_w, target_h), bg_color)
-    ratio = (target_w / image.width) * max(1.0, zoom)
+    h_scale = max(1.0, target_h / float(target_w))
+    base_ratio = (target_w / image.width) * (h_scale ** 0.72)
+    ratio = base_ratio * max(1.0, zoom)
     new_w = int(image.width * ratio)
     new_h = int(image.height * ratio)
     resized = image.resize((new_w, new_h), Image.Resampling.LANCZOS)
@@ -995,6 +1004,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
     H = override_h if override_h else cfg["height"]
 
     scale = W / 1080.0
+    height_scale = H / 1080.0
     pad = int(cfg["padding"] * scale)
     shadow_on = cfg.get("text_shadow", True)
     shadow_off = max(2, int(3 * scale))
@@ -1036,6 +1046,27 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
 
     draw = ImageDraw.Draw(img)
 
+    # Pre-carica logo e misure footer per coordinare spazi e margini
+    logo_img = None
+    logo_h_scaled = int(cfg["logo_height"] * scale)
+    raw_logo = open_uploaded_image(cfg["logo_file"], max_side=800)
+    if raw_logo is not None:
+        target_w = int(raw_logo.width * (logo_h_scaled / raw_logo.height))
+        logo_img = raw_logo.resize((target_w, logo_h_scaled), Image.Resampling.LANCZOS)
+
+    s_kicker = int(cfg["size_kicker"] * scale)
+    s_number = int(cfg["size_number"] * scale)
+    s_head = int(cfg["size_headline"] * scale)
+    s_sub = int(cfg["size_subtext"] * scale)
+    s_author = int(cfg["size_author"] * scale)
+
+    is_tall = (H / W) >= 1.5
+    has_bottom_logo = logo_img is not None and cfg["logo_position"].startswith("In basso")
+    has_footer_content = bool(cfg["author"]) or has_bottom_logo or cfg["show_footer_line"]
+    footer_bottom_margin = int(H * 0.055) if is_tall else max(int(26 * scale), int(pad * 0.65))
+    footer_block_h = max(s_author if cfg["author"] else 0, logo_h_scaled if has_bottom_logo else 0)
+    footer_y = H - footer_bottom_margin - footer_block_h
+
     # 2. FOTO SOGGETTO / RITRATTI (FINO A 3) - MODALITÀ COLLAGE A TUTTA LARGHEZZA (COLONNE O RIGHE ORIZZONTALI)
     subjects = []
     for f in (cfg.get("subject_files") or [])[:3]:
@@ -1075,13 +1106,26 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
     )
     is_full_bleed_collage = is_full_bleed_cols or is_full_bleed_rows
 
+    # Riserva fascia dedicata per il footer quando il collage è in basso
+    reserve_footer = cfg.get("collage_reserve_footer", True) and has_footer_content and ("basso" in subj_layout)
+    footer_reserved_h = (H - footer_y + int(22 * scale)) if reserve_footer else 0
+
+    collage_top_bound = None
+    collage_bottom_bound = None
+
     if subjects and is_full_bleed_cols:
         count = len(subjects)
         collage_gap = max(0, int(cfg.get("subject_gap", 6) * scale))
-        collage_h = max(80, min(H, sw_scaled))
+        # Scala l'altezza del collage proporzionalmente al formato (1:1 -> 4:5 -> 9:16)
+        raw_collage_h = int(cfg["subject_size"] * height_scale)
+        max_avail_h = max(80, H - footer_reserved_h)
+        collage_h = max(80, min(max_avail_h, raw_collage_h))
         total_gaps = collage_gap * (count - 1)
         tile_w = max(40, (W - total_gaps) // count)
-        collage_y = (H - collage_h) if "basso" in subj_layout else 0
+        collage_y = (H - footer_reserved_h - collage_h) if "basso" in subj_layout else 0
+
+        collage_top_bound = collage_y
+        collage_bottom_bound = collage_y + collage_h
 
         draw.rectangle([0, collage_y, W, collage_y + collage_h], fill=cfg["bg_color"])
 
@@ -1109,10 +1153,15 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
     elif subjects and is_full_bleed_rows:
         count = len(subjects)
         collage_gap = max(0, int(cfg.get("subject_gap", 6) * scale))
-        total_block_h = max(120, min(H, sw_scaled))
+        raw_block_h = int(cfg["subject_size"] * height_scale)
+        max_avail_h = max(120, H - footer_reserved_h)
+        total_block_h = max(120, min(max_avail_h, raw_block_h))
         total_gaps = collage_gap * (count - 1)
         row_h = max(40, (total_block_h - total_gaps) // count)
-        collage_y = (H - total_block_h) if "basso" in subj_layout else 0
+        collage_y = (H - footer_reserved_h - total_block_h) if "basso" in subj_layout else 0
+
+        collage_top_bound = collage_y
+        collage_bottom_bound = collage_y + total_block_h
 
         draw.rectangle([0, collage_y, W, collage_y + total_block_h], fill=cfg["bg_color"])
 
@@ -1141,15 +1190,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
     if cfg["bar_width"] > 0:
         draw.rectangle([0, 0, int(cfg["bar_width"] * scale), H], fill=cfg["accent_color"])
 
-    # 4. LOGO
-    logo_img = None
-    logo_h_scaled = int(cfg["logo_height"] * scale)
-    raw_logo = open_uploaded_image(cfg["logo_file"], max_side=800)
-    if raw_logo is not None:
-        target_w = int(raw_logo.width * (logo_h_scaled / raw_logo.height))
-        logo_img = raw_logo.resize((target_w, logo_h_scaled), Image.Resampling.LANCZOS)
-
-    is_tall = (H / W) >= 1.5
+    # 4. LOGO IN ALTO
     top_limit = int(H * 0.14) if is_tall else pad
 
     if logo_img is not None and cfg["logo_position"].startswith("In alto"):
@@ -1157,6 +1198,9 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
         lx = pad if "sinistra" in cfg["logo_position"] else (W - pad - logo_img.width)
         img.paste(logo_img, (lx, top_logo_y), logo_img)
         top_limit = max(top_limit, top_logo_y + logo_img.height + int(pad * 0.45))
+
+    if subjects and is_full_bleed_collage and "alto" in subj_layout and collage_bottom_bound is not None:
+        top_limit = max(top_limit, collage_bottom_bound + int(24 * scale))
 
     y = top_limit
     content_max_w = W - (2 * pad)
@@ -1205,12 +1249,6 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
         content_max_w = W - (2 * pad) - sw_scaled - int(pad * 0.5)
 
     # 5. FONT CARICATI CON LE DIMENSIONI SCELTE
-    s_kicker = int(cfg["size_kicker"] * scale)
-    s_number = int(cfg["size_number"] * scale)
-    s_head = int(cfg["size_headline"] * scale)
-    s_sub = int(cfg["size_subtext"] * scale)
-    s_author = int(cfg["size_author"] * scale)
-
     f_kicker = load_font(s_kicker, bold=True)
     f_number = load_font(s_number, bold=True)
     f_head = load_font(s_head, bold=True)
@@ -1218,11 +1256,9 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
     f_author = load_font(s_author, bold=True)
 
     # 6. CALCOLO ALTEZZA BLOCCO E ALLINEAMENTO VERTICALE
-    footer_bottom_margin = int(H * 0.08) if is_tall else pad
-    footer_y = H - footer_bottom_margin - max(
-        s_author, logo_h_scaled if (logo_img and "basso" in cfg["logo_position"]) else 0
-    )
-    bottom_limit = footer_y - (48 if cfg["show_footer_line"] else 24)
+    bottom_limit = footer_y - (int(48 * scale) if cfg["show_footer_line"] else int(24 * scale))
+    if subjects and is_full_bleed_collage and "basso" in subj_layout and collage_top_bound is not None:
+        bottom_limit = min(bottom_limit, collage_top_bound - int(20 * scale))
 
     _, subjects_group_h = compute_subjects_geometry(
         subjects=subjects if (subjects and not side_column_mode and not is_full_bleed_collage) else [],
@@ -1451,17 +1487,17 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
         else:
             line_x1 = pad
 
-        line_y = footer_y - int(24 * scale)
+        line_y = footer_y - int(20 * scale)
         draw.line([(line_x1, line_y), (line_x1 + line_w, line_y)], fill=cfg["accent_color"], width=thickness)
 
     if cfg["author"]:
         text_y = footer_y + (
             (logo_h_scaled - s_author) // 2
-            if (logo_img and "basso" in cfg["logo_position"])
+            if has_bottom_logo
             else 0
         )
         author_x = pad
-        if logo_img is not None and cfg["logo_position"] == "In basso a sinistra":
+        if has_bottom_logo and cfg["logo_position"] == "In basso a sinistra":
             author_x = pad + logo_img.width + int(24 * scale)
         draw_text_with_optional_shadow(
             draw,
@@ -1473,7 +1509,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
             shadow_offset=shadow_off,
         )
 
-    if logo_img is not None and cfg["logo_position"].startswith("In basso"):
+    if has_bottom_logo:
         lx = (W - pad - logo_img.width) if "destra" in cfg["logo_position"] else pad
         img.paste(logo_img, (lx, footer_y), logo_img)
 
@@ -1493,7 +1529,6 @@ def build_multi_format_zip(cfg: dict) -> bytes:
             img_buf = io.BytesIO()
             rendered.save(img_buf, format="PNG")
             zf.writestr(filename, img_buf.getvalue())
-        # Include anche il progetto JSON modificabile dentro lo ZIP
         zf.writestr("kardio_brand_kit.json", export_brand_kit_json())
     return zip_buffer.getvalue()
 
@@ -1649,6 +1684,12 @@ def render_media_and_colors(t_media, t_colori):
                 subject_arc_depth = ly2.slider(
                     "Curvatura arco (px)", 20, 220, step=5, key="subject_arc_depth"
                 )
+            elif is_collage_mode and "basso" in subject_layout:
+                collage_reserve_footer = ly2.checkbox(
+                    "Riserva fascia footer sotto al collage",
+                    key="collage_reserve_footer",
+                )
+                subject_arc_depth = st.session_state.get("subject_arc_depth", DEFAULT_STATE["subject_arc_depth"])
             elif not is_collage_mode and (len(subject_files) == 1 or subject_layout == "Verticale"):
                 subject_side_by_side = ly2.checkbox(
                     "Affianca colonna al testo", key="subject_side_by_side"
@@ -1657,10 +1698,15 @@ def render_media_and_colors(t_media, t_colori):
             else:
                 subject_arc_depth = st.session_state.get("subject_arc_depth", DEFAULT_STATE["subject_arc_depth"])
 
-            subject_side_by_side = st.session_state.get("subject_side_by_side", DEFAULT_STATE["subject_side_by_side"])
+            collage_reserve_footer = st.session_state.get(
+                "collage_reserve_footer", DEFAULT_STATE["collage_reserve_footer"]
+            )
+            subject_side_by_side = st.session_state.get(
+                "subject_side_by_side", DEFAULT_STATE["subject_side_by_side"]
+            )
 
             sb1, sb2, sb3 = st.columns(3)
-            size_lbl = "Altezza blocco (px)" if is_collage_mode else "Dimensione / Diametro (px)"
+            size_lbl = "Altezza blocco (base 1080p)" if is_collage_mode else "Dimensione / Diametro (px)"
             subject_size = sb1.slider(size_lbl, 100, 1080, key="subject_size")
             subject_gap = sb2.slider("Spazio tra foto (px)", 0, 90, key="subject_gap")
             subject_border = sb3.slider("Bordo foto (px)", 0, 18, key="subject_border")
@@ -1728,6 +1774,9 @@ def render_media_and_colors(t_media, t_colori):
             subject_layout = st.session_state.get("subject_layout", DEFAULT_STATE["subject_layout"])
             subject_arc_depth = st.session_state.get("subject_arc_depth", DEFAULT_STATE["subject_arc_depth"])
             subject_position = st.session_state.get("subject_position", DEFAULT_STATE["subject_position"])
+            collage_reserve_footer = st.session_state.get(
+                "collage_reserve_footer", DEFAULT_STATE["collage_reserve_footer"]
+            )
 
         st.divider()
         st.markdown("**3. Logo / Marchio**")
@@ -1877,6 +1926,7 @@ def render_media_and_colors(t_media, t_colori):
         subject_files, subject_size, subject_gap, subject_border, subject_zoom,
         subject_crop_x, subject_crop_y, subject_shape,
         subject_side_by_side, subject_layout, subject_arc_depth, subject_position,
+        collage_reserve_footer,
         logo_file, logo_height, logo_position,
         bg_color, accent_color, text_color,
         show_footer_line, footer_line_width_pct, footer_line_thickness,
@@ -2097,6 +2147,7 @@ with controls_container:
         subject_files, subject_size, subject_gap, subject_border, subject_zoom,
         subject_crop_x, subject_crop_y, subject_shape,
         subject_side_by_side, subject_layout, subject_arc_depth, subject_position,
+        collage_reserve_footer,
         logo_file, logo_height, logo_position,
         bg_color, accent_color, text_color,
         show_footer_line, footer_line_width_pct, footer_line_thickness,
@@ -2150,6 +2201,7 @@ config = {
     "subject_layout": subject_layout,
     "subject_arc_depth": subject_arc_depth,
     "subject_position": subject_position,
+    "collage_reserve_footer": collage_reserve_footer,
     "s1_dx": st.session_state.get("s1_dx", DEFAULT_STATE["s1_dx"]),
     "s1_dy": st.session_state.get("s1_dy", DEFAULT_STATE["s1_dy"]),
     "s1_cy": st.session_state.get("s1_cy", DEFAULT_STATE["s1_cy"]),
