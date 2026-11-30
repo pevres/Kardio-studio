@@ -1,4 +1,3 @@
-
 import base64
 import hmac
 import io
@@ -255,11 +254,10 @@ def reset_to_defaults():
             st.session_state[k] = v
 
 
-if not st.session_state.get("_kardio_initialized", False):
-    for k, v in DEFAULT_STATE.items():
-        if k not in st.session_state or st.session_state[k] is None:
-            st.session_state[k] = v
-    st.session_state["_kardio_initialized"] = True
+# Ripristina eventuali chiavi di widget condizionali rimosse da Streamlit quando erano nascoste
+for _k, _v in DEFAULT_STATE.items():
+    if _k not in st.session_state:
+        st.session_state[_k] = _v
 
 
 def apply_quick_layout_preset(preset_name: str):
@@ -420,7 +418,7 @@ def export_brand_kit_json() -> str:
         "footer_line_width_pct",
         "footer_line_thickness",
     ]
-    payload = {k: st.session_state[k] for k in kit_keys}
+    payload = {k: st.session_state.get(k, DEFAULT_STATE[k]) for k in kit_keys}
     return json.dumps(payload, indent=2, ensure_ascii=False)
 
 
@@ -1520,7 +1518,7 @@ def handle_auto_extract_press_release():
 
 
 def sync_global_crop_y():
-    val = st.session_state["subject_crop_y"]
+    val = st.session_state.get("subject_crop_y", DEFAULT_STATE["subject_crop_y"])
     st.session_state["s1_cy"] = val
     st.session_state["s2_cy"] = val
     st.session_state["s3_cy"] = val
@@ -1540,11 +1538,11 @@ def render_media_and_colors(t_media, t_colori):
             output_format="image/jpeg",
             key="mob_bg_up",
         )
-        if mob_bg and bg_token != st.session_state["mobile_bg_token"]:
+        if mob_bg and bg_token != st.session_state.get("mobile_bg_token"):
             st.session_state["mobile_bg_token"] = bg_token
             st.session_state["mobile_bg_bytes"] = mob_bg[0]
 
-        if st.session_state["mobile_bg_bytes"] is not None:
+        if st.session_state.get("mobile_bg_bytes") is not None:
             if st.button("Rimuovi sfondo caricato", width="stretch", key="rm_mob_bg"):
                 st.session_state["mobile_bg_bytes"] = None
                 st.rerun()
@@ -1553,8 +1551,8 @@ def render_media_and_colors(t_media, t_colori):
             bg_file_pc = st.file_uploader("Carica sfondo (JPG, PNG, WEBP)", key="bg_up")
 
         bg_image = (
-            st.session_state["mobile_bg_bytes"]
-            if st.session_state["mobile_bg_bytes"] is not None
+            st.session_state.get("mobile_bg_bytes")
+            if st.session_state.get("mobile_bg_bytes") is not None
             else bg_file_pc
         )
 
@@ -1576,11 +1574,11 @@ def render_media_and_colors(t_media, t_colori):
             bg_offset_x = p2.slider("Sposta Orizzontale", 0.0, 1.0, 0.5, disabled=bg_fit_width)
             bg_offset_y = p3.slider("Sposta Verticale", 0.0, 1.0, key="bg_offset_y")
         else:
-            overlay_opacity = st.session_state["bg_overlay_opacity"]
+            overlay_opacity = st.session_state.get("bg_overlay_opacity", DEFAULT_STATE["bg_overlay_opacity"])
             bg_contrast, bg_grayscale = 1.0, False
-            bg_fit_width = st.session_state["bg_fit_width"]
+            bg_fit_width = st.session_state.get("bg_fit_width", DEFAULT_STATE["bg_fit_width"])
             bg_zoom, bg_offset_x = 1.0, 0.5
-            bg_offset_y = st.session_state["bg_offset_y"]
+            bg_offset_y = st.session_state.get("bg_offset_y", DEFAULT_STATE["bg_offset_y"])
 
         st.divider()
         st.markdown("**2. Foto Soggetto / Ritratti / Collage (fino a 3)**")
@@ -1592,11 +1590,11 @@ def render_media_and_colors(t_media, t_colori):
             output_format="image/jpeg",
             key="mob_subj_up",
         )
-        if mob_subjs and subj_token != st.session_state["mobile_subj_token"]:
+        if mob_subjs and subj_token != st.session_state.get("mobile_subj_token"):
             st.session_state["mobile_subj_token"] = subj_token
             st.session_state["mobile_subj_bytes"] = mob_subjs
 
-        if st.session_state["mobile_subj_bytes"]:
+        if st.session_state.get("mobile_subj_bytes"):
             if st.button(
                 f"Rimuovi le {len(st.session_state['mobile_subj_bytes'])} foto caricate",
                 width="stretch",
@@ -1613,8 +1611,8 @@ def render_media_and_colors(t_media, t_colori):
             )
 
         subject_files = (
-            st.session_state["mobile_subj_bytes"]
-            if st.session_state["mobile_subj_bytes"]
+            st.session_state.get("mobile_subj_bytes")
+            if st.session_state.get("mobile_subj_bytes")
             else subj_files_pc
         )
 
@@ -1655,11 +1653,11 @@ def render_media_and_colors(t_media, t_colori):
                 subject_side_by_side = ly2.checkbox(
                     "Affianca colonna al testo", key="subject_side_by_side"
                 )
-                subject_arc_depth = st.session_state["subject_arc_depth"]
+                subject_arc_depth = st.session_state.get("subject_arc_depth", DEFAULT_STATE["subject_arc_depth"])
             else:
-                subject_arc_depth = st.session_state["subject_arc_depth"]
+                subject_arc_depth = st.session_state.get("subject_arc_depth", DEFAULT_STATE["subject_arc_depth"])
 
-            subject_side_by_side = st.session_state["subject_side_by_side"]
+            subject_side_by_side = st.session_state.get("subject_side_by_side", DEFAULT_STATE["subject_side_by_side"])
 
             sb1, sb2, sb3 = st.columns(3)
             size_lbl = "Altezza blocco (px)" if is_collage_mode else "Dimensione / Diametro (px)"
@@ -1700,8 +1698,8 @@ def render_media_and_colors(t_media, t_colori):
                     key="subject_position",
                 )
             else:
-                subject_shape = st.session_state["subject_shape"]
-                subject_position = st.session_state["subject_position"]
+                subject_shape = st.session_state.get("subject_shape", DEFAULT_STATE["subject_shape"])
+                subject_position = st.session_state.get("subject_position", DEFAULT_STATE["subject_position"])
 
             with st.expander("Posizione e inquadratura singola foto (1, 2, 3)"):
                 st.caption("Sposta ogni singola foto rispetto alla disposizione scelta o regola l'inquadratura verticale:")
@@ -1719,17 +1717,17 @@ def render_media_and_colors(t_media, t_colori):
                         f"Alto/basso #{num}", 0.0, 1.0, step=0.05, key=f"s{num}_cy"
                     )
         else:
-            subject_size = st.session_state["subject_size"]
-            subject_gap = st.session_state["subject_gap"]
-            subject_border = st.session_state["subject_border"]
-            subject_zoom = st.session_state["subject_zoom"]
-            subject_crop_x = st.session_state["subject_crop_x"]
-            subject_crop_y = st.session_state["subject_crop_y"]
-            subject_shape = st.session_state["subject_shape"]
-            subject_side_by_side = st.session_state["subject_side_by_side"]
-            subject_layout = st.session_state["subject_layout"]
-            subject_arc_depth = st.session_state["subject_arc_depth"]
-            subject_position = st.session_state["subject_position"]
+            subject_size = st.session_state.get("subject_size", DEFAULT_STATE["subject_size"])
+            subject_gap = st.session_state.get("subject_gap", DEFAULT_STATE["subject_gap"])
+            subject_border = st.session_state.get("subject_border", DEFAULT_STATE["subject_border"])
+            subject_zoom = st.session_state.get("subject_zoom", DEFAULT_STATE["subject_zoom"])
+            subject_crop_x = st.session_state.get("subject_crop_x", DEFAULT_STATE["subject_crop_x"])
+            subject_crop_y = st.session_state.get("subject_crop_y", DEFAULT_STATE["subject_crop_y"])
+            subject_shape = st.session_state.get("subject_shape", DEFAULT_STATE["subject_shape"])
+            subject_side_by_side = st.session_state.get("subject_side_by_side", DEFAULT_STATE["subject_side_by_side"])
+            subject_layout = st.session_state.get("subject_layout", DEFAULT_STATE["subject_layout"])
+            subject_arc_depth = st.session_state.get("subject_arc_depth", DEFAULT_STATE["subject_arc_depth"])
+            subject_position = st.session_state.get("subject_position", DEFAULT_STATE["subject_position"])
 
         st.divider()
         st.markdown("**3. Logo / Marchio**")
@@ -1741,11 +1739,11 @@ def render_media_and_colors(t_media, t_colori):
             output_format="image/png",
             key="mob_logo_up",
         )
-        if mob_logo and logo_token != st.session_state["mobile_logo_token"]:
+        if mob_logo and logo_token != st.session_state.get("mobile_logo_token"):
             st.session_state["mobile_logo_token"] = logo_token
             st.session_state["mobile_logo_bytes"] = mob_logo[0]
 
-        if st.session_state["mobile_logo_bytes"] is not None:
+        if st.session_state.get("mobile_logo_bytes") is not None:
             if st.button("Rimuovi logo caricato", width="stretch", key="rm_mob_logo"):
                 st.session_state["mobile_logo_bytes"] = None
                 st.rerun()
@@ -1754,8 +1752,8 @@ def render_media_and_colors(t_media, t_colori):
             logo_file_pc = st.file_uploader("Carica Logo (PNG trasparente)", key="logo_up")
 
         logo_file = (
-            st.session_state["mobile_logo_bytes"]
-            if st.session_state["mobile_logo_bytes"] is not None
+            st.session_state.get("mobile_logo_bytes")
+            if st.session_state.get("mobile_logo_bytes") is not None
             else logo_file_pc
         )
 
@@ -1775,8 +1773,8 @@ def render_media_and_colors(t_media, t_colori):
                 key="logo_position",
             )
         else:
-            logo_height = st.session_state["logo_height"]
-            logo_position = st.session_state["logo_position"]
+            logo_height = st.session_state.get("logo_height", DEFAULT_STATE["logo_height"])
+            logo_position = st.session_state.get("logo_position", DEFAULT_STATE["logo_position"])
 
     with t_colori:
         st.markdown("**Palette Colori**")
@@ -1821,8 +1819,12 @@ def render_media_and_colors(t_media, t_colori):
                 "Spessore linea (px)", 1, 20, key="footer_line_thickness"
             )
         else:
-            footer_line_width_pct = st.session_state["footer_line_width_pct"]
-            footer_line_thickness = st.session_state["footer_line_thickness"]
+            footer_line_width_pct = st.session_state.get(
+                "footer_line_width_pct", DEFAULT_STATE["footer_line_width_pct"]
+            )
+            footer_line_thickness = st.session_state.get(
+                "footer_line_thickness", DEFAULT_STATE["footer_line_thickness"]
+            )
 
         st.divider()
         st.markdown("**Brand Kit (JSON)**")
@@ -2108,11 +2110,11 @@ config = {
     "big_number": big_number,
     "headline": headline,
     "headline_banner": headline_banner,
-    "headline_banner_bg": st.session_state["headline_banner_bg"],
-    "headline_banner_text": st.session_state["headline_banner_text"],
-    "headline_banner_full_width": st.session_state["headline_banner_full_width"],
-    "headline_banner_pad_x": st.session_state["headline_banner_pad_x"],
-    "headline_banner_pad_y": st.session_state["headline_banner_pad_y"],
+    "headline_banner_bg": st.session_state.get("headline_banner_bg", DEFAULT_STATE["headline_banner_bg"]),
+    "headline_banner_text": st.session_state.get("headline_banner_text", DEFAULT_STATE["headline_banner_text"]),
+    "headline_banner_full_width": st.session_state.get("headline_banner_full_width", DEFAULT_STATE["headline_banner_full_width"]),
+    "headline_banner_pad_x": st.session_state.get("headline_banner_pad_x", DEFAULT_STATE["headline_banner_pad_x"]),
+    "headline_banner_pad_y": st.session_state.get("headline_banner_pad_y", DEFAULT_STATE["headline_banner_pad_y"]),
     "subtext": subtext,
     "author": author,
     "size_headline": size_headline,
@@ -2148,15 +2150,15 @@ config = {
     "subject_layout": subject_layout,
     "subject_arc_depth": subject_arc_depth,
     "subject_position": subject_position,
-    "s1_dx": st.session_state["s1_dx"],
-    "s1_dy": st.session_state["s1_dy"],
-    "s1_cy": st.session_state["s1_cy"],
-    "s2_dx": st.session_state["s2_dx"],
-    "s2_dy": st.session_state["s2_dy"],
-    "s2_cy": st.session_state["s2_cy"],
-    "s3_dx": st.session_state["s3_dx"],
-    "s3_dy": st.session_state["s3_dy"],
-    "s3_cy": st.session_state["s3_cy"],
+    "s1_dx": st.session_state.get("s1_dx", DEFAULT_STATE["s1_dx"]),
+    "s1_dy": st.session_state.get("s1_dy", DEFAULT_STATE["s1_dy"]),
+    "s1_cy": st.session_state.get("s1_cy", DEFAULT_STATE["s1_cy"]),
+    "s2_dx": st.session_state.get("s2_dx", DEFAULT_STATE["s2_dx"]),
+    "s2_dy": st.session_state.get("s2_dy", DEFAULT_STATE["s2_dy"]),
+    "s2_cy": st.session_state.get("s2_cy", DEFAULT_STATE["s2_cy"]),
+    "s3_dx": st.session_state.get("s3_dx", DEFAULT_STATE["s3_dx"]),
+    "s3_dy": st.session_state.get("s3_dy", DEFAULT_STATE["s3_dy"]),
+    "s3_cy": st.session_state.get("s3_cy", DEFAULT_STATE["s3_cy"]),
     "logo_file": logo_file,
     "logo_height": logo_height,
     "logo_position": logo_position,
