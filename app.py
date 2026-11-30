@@ -640,6 +640,30 @@ def fit_cover(
     return resized.crop((left, top, left + target_w, top + target_h))
 
 
+def fit_width_canvas(
+    image: Image.Image,
+    target_w: int,
+    target_h: int,
+    bg_color: str,
+    offset_y: float = 0.0,
+    zoom: float = 1.0,
+) -> Image.Image:
+    """Adatta l'immagine all'intera larghezza W senza tagliare i bordi laterali (ideale per ritagli di giornale)."""
+    canvas = Image.new("RGBA", (target_w, target_h), bg_color)
+    ratio = (target_w / image.width) * max(1.0, zoom)
+    new_w = int(image.width * ratio)
+    new_h = int(image.height * ratio)
+    resized = image.resize((new_w, new_h), Image.Resampling.LANCZOS)
+
+    x = (target_w - new_w) // 2
+    if new_h <= target_h:
+        y = int((target_h - new_h) * offset_y)
+    else:
+        y = -int((new_h - target_h) * offset_y)
+    canvas.paste(resized, (x, y), resized)
+    return canvas
+
+
 def draw_text_with_optional_shadow(
     draw: ImageDraw.ImageDraw,
     xy: tuple[int, int],
@@ -900,14 +924,24 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
         if cfg["bg_contrast"] != 1.0:
             bg = ImageEnhance.Contrast(bg).enhance(cfg["bg_contrast"])
 
-        bg = fit_cover(
-            bg,
-            W,
-            H,
-            cfg["bg_offset_x"],
-            cfg["bg_offset_y"],
-            cfg.get("bg_zoom", 1.0),
-        )
+        if cfg.get("bg_fit_width", False):
+            bg = fit_width_canvas(
+                bg,
+                W,
+                H,
+                cfg["bg_color"],
+                cfg["bg_offset_y"],
+                cfg.get("bg_zoom", 1.0),
+            )
+        else:
+            bg = fit_cover(
+                bg,
+                W,
+                H,
+                cfg["bg_offset_x"],
+                cfg["bg_offset_y"],
+                cfg.get("bg_zoom", 1.0),
+            )
 
         r, g, b = hex_to_rgb(cfg["bg_color"])
         overlay = Image.new("RGBA", (W, H), (r, g, b, int(255 * cfg["overlay_opacity"])))
@@ -915,7 +949,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
 
     draw = ImageDraw.Draw(img)
 
-    # 2. FOTO SOGGETTO / RITRATTI (FINO A 3) - MODALITÀ COLLAGE A TUTTA LARGHEZZA (STILE RASSEGNA STAMPA)
+    # 2. FOTO SOGGETTO / RITRATTI (FINO A 3) - MODALITÀ COLLAGE A TUTTA LARGHEZZA (COLONNE O RIGHE ORIZZONTALI)
     subjects = []
     for f in (cfg.get("subject_files") or [])[:3]:
         opened = open_uploaded_image(f, max_side=1400)
@@ -944,12 +978,17 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
         cfg.get("s3_cy", cfg.get("subject_crop_y", 0.35)),
     ]
 
-    is_full_bleed_collage = subj_layout in (
+    is_full_bleed_cols = subj_layout in (
         "Collage a tutta larghezza (basso)",
         "Collage a tutta larghezza (alto)",
     )
+    is_full_bleed_rows = subj_layout in (
+        "Righe orizzontali a tutta larghezza (basso)",
+        "Righe orizzontali a tutta larghezza (alto)",
+    )
+    is_full_bleed_collage = is_full_bleed_cols or is_full_bleed_rows
 
-    if subjects and is_full_bleed_collage:
+    if subjects and is_full_bleed_cols:
         count = len(subjects)
         collage_gap = max(0, int(cfg.get("subject_gap", 6) * scale))
         collage_h = max(80, min(H, sw_scaled))
@@ -957,14 +996,12 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
         tile_w = max(40, (W - total_gaps) // count)
         collage_y = (H - collage_h) if "basso" in subj_layout else 0
 
-        # Sfondo separatore tra le foto del collage (colore sfondo card)
         draw.rectangle([0, collage_y, W, collage_y + collage_h], fill=cfg["bg_color"])
 
         collage_positions = []
         for idx in range(count):
             dx, dy = indiv_offsets[idx]
             tx = idx * (tile_w + collage_gap) + dx
-            # L'ultima tessera copre eventuali pixel residui fino al bordo destro W
             tw = (W - idx * (tile_w + collage_gap)) if idx == count - 1 else tile_w
             ty = collage_y + dy
             collage_positions.append((tx, ty, tw, collage_h))
@@ -974,6 +1011,37 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
             draw=draw,
             subjects=subjects,
             positions=collage_positions,
+            shape="Quadrato",
+            border=0,
+            zoom=zoom_val,
+            crop_x=crop_x_val,
+            indiv_crop_y=indiv_crop_y,
+            accent_color=cfg["accent_color"],
+        )
+
+    elif subjects and is_full_bleed_rows:
+        count = len(subjects)
+        collage_gap = max(0, int(cfg.get("subject_gap", 6) * scale))
+        total_block_h = max(120, min(H, sw_scaled))
+        total_gaps = collage_gap * (count - 1)
+        row_h = max(40, (total_block_h - total_gaps) // count)
+        collage_y = (H - total_block_h) if "basso" in subj_layout else 0
+
+        draw.rectangle([0, collage_y, W, collage_y + total_block_h], fill=cfg["bg_color"])
+
+        row_positions = []
+        for idx in range(count):
+            dx, dy = indiv_offsets[idx]
+            rx = dx
+            ry = collage_y + idx * (row_h + collage_gap) + dy
+            rh = (total_block_h - idx * (row_h + collage_gap)) if idx == count - 1 else row_h
+            row_positions.append((rx, ry, W, rh))
+
+        draw_subjects_group(
+            img=img,
+            draw=draw,
+            subjects=subjects,
+            positions=row_positions,
             shape="Quadrato",
             border=0,
             zoom=zoom_val,
@@ -1191,7 +1259,6 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
         if use_banner:
             b_pad_x = int(cfg.get("headline_banner_pad_x", 32) * scale)
             b_pad_y = int(cfg.get("headline_banner_pad_y", 18) * scale)
-            # Compensa la spaziatura inferiore dell'ultima riga per centrare verticalmente il testo nella fascia
             bbox_ag = draw.textbbox((0, 0), "Ag", font=f_head)
             raw_line_h = bbox_ag[3] - bbox_ag[1]
             spaced_line_h = int(raw_line_h * cfg["line_spacing"])
@@ -1367,10 +1434,10 @@ def sync_global_crop_y():
 # ==========================================
 def render_media_and_colors(t_media, t_colori):
     with t_media:
-        st.markdown("**1. Immagine di sfondo (piena pagina)**")
+        st.markdown("**1. Immagine di sfondo / Ritaglio articolo**")
         bg_token, mob_bg = client_resized_uploader(
             label="Caricamento rapido da Smartphone / Tablet",
-            button_text="Scegli Sfondo (Auto-ridimensionato)",
+            button_text="Scegli Sfondo o Ritaglio (Auto-ridimensionato)",
             max_side=1800,
             max_files=1,
             output_format="image/jpeg",
@@ -1402,12 +1469,18 @@ def render_media_and_colors(t_media, t_colori):
             bg_contrast = m2.slider("Contrasto", 0.5, 2.0, 1.1)
             bg_grayscale = m3.checkbox("Bianco e Nero", value=False)
 
+            bg_fit_width = st.checkbox(
+                "Adatta alla larghezza senza tagliare i bordi (ideale per ritagli di giornale)",
+                value=False,
+            )
+
             p1, p2, p3 = st.columns(3)
             bg_zoom = p1.slider("Zoom foto", 1.0, 2.5, 1.0, step=0.05)
-            bg_offset_x = p2.slider("Sposta Orizzontale", 0.0, 1.0, 0.5)
-            bg_offset_y = p3.slider("Sposta Verticale", 0.0, 1.0, 0.5)
+            bg_offset_x = p2.slider("Sposta Orizzontale", 0.0, 1.0, 0.5, disabled=bg_fit_width)
+            bg_offset_y = p3.slider("Sposta Verticale", 0.0, 1.0, 0.0 if bg_fit_width else 0.5)
         else:
             overlay_opacity, bg_contrast, bg_grayscale = 0.75, 1.0, False
+            bg_fit_width = False
             bg_zoom, bg_offset_x, bg_offset_y = 1.0, 0.5, 0.5
 
         st.divider()
@@ -1464,12 +1537,16 @@ def render_media_and_colors(t_media, t_colori):
                     "Semicerchio (arco inferiore)",
                     "Collage a tutta larghezza (basso)",
                     "Collage a tutta larghezza (alto)",
+                    "Righe orizzontali a tutta larghezza (basso)",
+                    "Righe orizzontali a tutta larghezza (alto)",
                 ],
                 key="subject_layout",
             )
             is_collage_mode = subject_layout in (
                 "Collage a tutta larghezza (basso)",
                 "Collage a tutta larghezza (alto)",
+                "Righe orizzontali a tutta larghezza (basso)",
+                "Righe orizzontali a tutta larghezza (alto)",
             )
             if "Semicerchio" in subject_layout:
                 subject_arc_depth = ly2.slider(
@@ -1486,8 +1563,8 @@ def render_media_and_colors(t_media, t_colori):
             subject_side_by_side = st.session_state["subject_side_by_side"]
 
             sb1, sb2, sb3 = st.columns(3)
-            size_lbl = "Altezza collage (px)" if is_collage_mode else "Dimensione / Diametro (px)"
-            subject_size = sb1.slider(size_lbl, 100, 950, key="subject_size")
+            size_lbl = "Altezza blocco (px)" if is_collage_mode else "Dimensione / Diametro (px)"
+            subject_size = sb1.slider(size_lbl, 100, 1080, key="subject_size")
             subject_gap = sb2.slider("Spazio tra foto (px)", 0, 90, key="subject_gap")
             subject_border = sb3.slider("Bordo foto (px)", 0, 18, key="subject_border")
 
@@ -1695,7 +1772,7 @@ def render_media_and_colors(t_media, t_colori):
                 st.error(msg)
 
     return (
-        bg_image, overlay_opacity, bg_contrast, bg_grayscale, bg_zoom, bg_offset_x, bg_offset_y,
+        bg_image, overlay_opacity, bg_contrast, bg_grayscale, bg_fit_width, bg_zoom, bg_offset_x, bg_offset_y,
         subject_files, subject_size, subject_gap, subject_border, subject_zoom,
         subject_crop_x, subject_crop_y, subject_shape,
         subject_side_by_side, subject_layout, subject_arc_depth, subject_position,
@@ -1884,7 +1961,7 @@ with controls_container:
         text_shadow = st.checkbox("Ombra sotto i testi (migliora leggibilità su foto)", key="text_shadow")
 
     (
-        bg_image, overlay_opacity, bg_contrast, bg_grayscale, bg_zoom, bg_offset_x, bg_offset_y,
+        bg_image, overlay_opacity, bg_contrast, bg_grayscale, bg_fit_width, bg_zoom, bg_offset_x, bg_offset_y,
         subject_files, subject_size, subject_gap, subject_border, subject_zoom,
         subject_crop_x, subject_crop_y, subject_shape,
         subject_side_by_side, subject_layout, subject_arc_depth, subject_position,
@@ -1923,6 +2000,7 @@ config = {
     "overlay_opacity": overlay_opacity,
     "bg_contrast": bg_contrast,
     "bg_grayscale": bg_grayscale,
+    "bg_fit_width": bg_fit_width,
     "bg_zoom": bg_zoom,
     "bg_offset_x": bg_offset_x,
     "bg_offset_y": bg_offset_y,
