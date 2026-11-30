@@ -189,6 +189,8 @@ DEFAULT_STATE = {
     "subtext": "Personalizza testi, colori, foto e formati per comunicare con chiarezza su ogni canale.",
     "author": "Nome Autore • Brand o Progetto",
     "headline_banner": False,
+    "headline_banner_bg": "#FACC15",
+    "headline_banner_text": "#111827",
     "headline_banner_full_width": False,
     "headline_banner_pad_x": 32,
     "headline_banner_pad_y": 18,
@@ -233,6 +235,9 @@ DEFAULT_STATE = {
     "show_footer_line": True,
     "footer_line_width_pct": 100,
     "footer_line_thickness": 4,
+    "bg_overlay_opacity": 0.75,
+    "bg_fit_width": False,
+    "bg_offset_y": 0.50,
     "mobile_preview_top": False,
     "mobile_bg_bytes": None,
     "mobile_bg_token": None,
@@ -254,6 +259,79 @@ if not st.session_state.get("_kardio_initialized", False):
         if k not in st.session_state or st.session_state[k] is None:
             st.session_state[k] = v
     st.session_state["_kardio_initialized"] = True
+
+
+def apply_quick_layout_preset(preset_name: str):
+    """Applica con un clic uno dei 3 layout preimpostati."""
+    if preset_name == "Editoriale Classico":
+        st.session_state["template"] = "Dichiarazione / Citazione"
+        st.session_state["bar_width"] = 22
+        st.session_state["headline_banner"] = False
+        st.session_state["horizontal_align"] = "Sinistra"
+        st.session_state["vertical_align"] = "Centrato"
+        st.session_state["vertical_offset"] = 0
+        st.session_state["size_headline"] = 64
+        st.session_state["line_spacing"] = 1.22
+        st.session_state["show_footer_line"] = True
+        st.session_state["bg_color"] = "#18181B"
+        st.session_state["accent_color"] = "#E11D48"
+        st.session_state["text_color"] = "#FAFAFA"
+        st.session_state["bg_overlay_opacity"] = 0.75
+        st.session_state["bg_fit_width"] = False
+        st.session_state["bg_offset_y"] = 0.50
+        st.session_state["subject_layout"] = "Orizzontale"
+        st.session_state["subject_size"] = 220
+        st.session_state["subject_gap"] = 28
+        st.session_state["text_shadow"] = True
+
+    elif preset_name == "Rassegna Stampa / Collage":
+        st.session_state["template"] = "Notizia / Flash"
+        st.session_state["kicker"] = ""
+        st.session_state["subtext"] = ""
+        st.session_state["author"] = ""
+        st.session_state["bar_width"] = 0
+        st.session_state["padding"] = 55
+        st.session_state["headline_banner"] = True
+        st.session_state["headline_banner_bg"] = "#FACC15"
+        st.session_state["headline_banner_text"] = "#111827"
+        st.session_state["headline_banner_full_width"] = False
+        st.session_state["headline_banner_pad_x"] = 34
+        st.session_state["headline_banner_pad_y"] = 16
+        st.session_state["size_headline"] = 50
+        st.session_state["line_spacing"] = 1.15
+        st.session_state["horizontal_align"] = "Centrato"
+        st.session_state["vertical_align"] = "Centrato"
+        st.session_state["vertical_offset"] = 10
+        st.session_state["show_footer_line"] = False
+        st.session_state["bg_color"] = "#FFFFFF"
+        st.session_state["accent_color"] = "#E11D48"
+        st.session_state["text_color"] = "#111827"
+        st.session_state["bg_overlay_opacity"] = 0.0
+        st.session_state["bg_fit_width"] = True
+        st.session_state["bg_offset_y"] = 0.0
+        st.session_state["subject_layout"] = "Collage a tutta larghezza (basso)"
+        st.session_state["subject_size"] = 520
+        st.session_state["subject_gap"] = 6
+        st.session_state["logo_position"] = "In basso a sinistra"
+        st.session_state["logo_height"] = 135
+        st.session_state["text_shadow"] = False
+
+    elif preset_name == "Card Dato / Statistica":
+        st.session_state["template"] = "Dato & Numeri"
+        st.session_state["bar_width"] = 22
+        st.session_state["headline_banner"] = False
+        st.session_state["size_number"] = 155
+        st.session_state["size_headline"] = 54
+        st.session_state["horizontal_align"] = "Centrato"
+        st.session_state["vertical_align"] = "Centrato"
+        st.session_state["vertical_offset"] = 0
+        st.session_state["show_footer_line"] = True
+        st.session_state["bg_color"] = "#0F172A"
+        st.session_state["accent_color"] = "#38BDF8"
+        st.session_state["text_color"] = "#F8FAFC"
+        st.session_state["bg_overlay_opacity"] = 0.78
+        st.session_state["bg_fit_width"] = False
+        st.session_state["text_shadow"] = True
 
 
 def apply_brand_kit(data: dict):
@@ -297,8 +375,11 @@ def handle_apply_palette(bg_p: str, acc_p: str, txt_p: str):
 
 def export_brand_kit_json() -> str:
     kit_keys = [
+        "template",
         "author",
         "headline_banner",
+        "headline_banner_bg",
+        "headline_banner_text",
         "headline_banner_full_width",
         "headline_banner_pad_x",
         "headline_banner_pad_y",
@@ -331,6 +412,9 @@ def export_brand_kit_json() -> str:
         "bg_color",
         "accent_color",
         "text_color",
+        "bg_overlay_opacity",
+        "bg_fit_width",
+        "bg_offset_y",
         "show_footer_line",
         "footer_line_width_pct",
         "footer_line_thickness",
@@ -1254,9 +1338,12 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
         )
         y += int(s_number * 1.25)
 
-    # 9. TITOLO PRINCIPALE (CON EVENTUALE BANNER PIENO COLORATO)
+    # 9. TITOLO PRINCIPALE (CON EVENTUALE BANNER PIENO COLORATO DEDICATO)
     if cfg["headline"]:
         use_banner = cfg.get("headline_banner", False)
+        banner_bg_col = cfg.get("headline_banner_bg", cfg["accent_color"])
+        banner_txt_col = cfg.get("headline_banner_text", cfg["text_color"])
+
         head_h, head_max_line_w = measure_highlighted_text_metrics(
             draw, cfg["headline"], f_head, content_max_w, cfg["line_spacing"]
         )
@@ -1283,7 +1370,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
 
             by1 = max(0, y - b_pad_y)
             by2 = min(H, y + visual_text_h + b_pad_y)
-            draw.rectangle([bx1, by1, bx2, by2], fill=cfg["accent_color"])
+            draw.rectangle([bx1, by1, bx2, by2], fill=banner_bg_col)
 
         y = draw_highlighted_text(
             draw=draw,
@@ -1291,7 +1378,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
             x=base_x,
             y=y,
             font=f_head,
-            base_color=cfg["text_color"],
+            base_color=banner_txt_col if use_banner else cfg["text_color"],
             highlight_color=cfg["accent_color"],
             max_width=content_max_w,
             line_spacing=cfg["line_spacing"],
@@ -1407,6 +1494,8 @@ def build_multi_format_zip(cfg: dict) -> bytes:
             img_buf = io.BytesIO()
             rendered.save(img_buf, format="PNG")
             zf.writestr(filename, img_buf.getvalue())
+        # Include anche il progetto JSON modificabile dentro lo ZIP
+        zf.writestr("kardio_brand_kit.json", export_brand_kit_json())
     return zip_buffer.getvalue()
 
 
@@ -1469,23 +1558,25 @@ def render_media_and_colors(t_media, t_colori):
             if open_uploaded_image(bg_image, max_side=1800) is None:
                 st.error("Formato immagine non supportato. Usa JPG, PNG o WEBP.")
             m1, m2, m3 = st.columns(3)
-            overlay_opacity = m1.slider("Oscuramento", 0.0, 0.95, 0.75)
+            overlay_opacity = m1.slider("Oscuramento", 0.0, 0.95, key="bg_overlay_opacity")
             bg_contrast = m2.slider("Contrasto", 0.5, 2.0, 1.1)
             bg_grayscale = m3.checkbox("Bianco e Nero", value=False)
 
             bg_fit_width = st.checkbox(
                 "Adatta alla larghezza senza tagliare i bordi (ideale per ritagli di giornale)",
-                value=False,
+                key="bg_fit_width",
             )
 
             p1, p2, p3 = st.columns(3)
             bg_zoom = p1.slider("Zoom foto", 1.0, 2.5, 1.0, step=0.05)
             bg_offset_x = p2.slider("Sposta Orizzontale", 0.0, 1.0, 0.5, disabled=bg_fit_width)
-            bg_offset_y = p3.slider("Sposta Verticale", 0.0, 1.0, 0.0 if bg_fit_width else 0.5)
+            bg_offset_y = p3.slider("Sposta Verticale", 0.0, 1.0, key="bg_offset_y")
         else:
-            overlay_opacity, bg_contrast, bg_grayscale = 0.75, 1.0, False
-            bg_fit_width = False
-            bg_zoom, bg_offset_x, bg_offset_y = 1.0, 0.5, 0.5
+            overlay_opacity = st.session_state["bg_overlay_opacity"]
+            bg_contrast, bg_grayscale = 1.0, False
+            bg_fit_width = st.session_state["bg_fit_width"]
+            bg_zoom, bg_offset_x = 1.0, 0.5
+            bg_offset_y = st.session_state["bg_offset_y"]
 
         st.divider()
         st.markdown("**2. Foto Soggetto / Ritratti / Collage (fino a 3)**")
@@ -1701,7 +1792,7 @@ def render_media_and_colors(t_media, t_colori):
             "Blu Istituzionale": ("#0F172A", "#38BDF8", "#F8FAFC"),
             "Verde Natura": ("#064E3B", "#34D399", "#ECFDF5"),
             "Chiara Minimal": ("#F8FAFC", "#DC2626", "#0F172A"),
-            "Rassegna Stampa (Giallo/Nero)": ("#FFFFFF", "#FACC15", "#111827"),
+            "Rassegna Stampa (Giallo/Nero)": ("#FFFFFF", "#E11D48", "#111827"),
         }
         bg_p, acc_p, txt_p = presets[palette]
         p_col2.button(
@@ -1805,7 +1896,7 @@ def render_preview_panel(config: dict):
     )
 
     dl2.download_button(
-        label="Pacchetto 3 Formati (ZIP)",
+        label="Pacchetto 3 Formati + JSON",
         data=build_multi_format_zip(config),
         file_name="kardio_pack_social.zip",
         mime="application/zip",
@@ -1848,6 +1939,21 @@ with controls_container:
     )
 
     with t_testi:
+        qp1, qp2 = st.columns([2, 1], vertical_alignment="bottom")
+        chosen_preset = qp1.selectbox(
+            "Template Rapidi (impaginazione con 1 clic)",
+            [
+                "Rassegna Stampa / Collage",
+                "Editoriale Classico",
+                "Card Dato / Statistica",
+            ],
+        )
+        if qp2.button("Applica Stile", width="stretch", key="apply_quick_style_btn"):
+            apply_quick_layout_preset(chosen_preset)
+            st.rerun()
+
+        st.divider()
+
         template = st.selectbox(
             "Struttura Card",
             ["Dichiarazione / Citazione", "Dato & Numeri", "Notizia / Flash"],
@@ -1868,10 +1974,14 @@ with controls_container:
             key="headline_banner",
         )
         if headline_banner:
-            bn1, bn2, bn3 = st.columns(3)
-            bn1.checkbox("Fascia a tutta larghezza", key="headline_banner_full_width")
-            bn2.slider("Margine orizz. banner", 8, 90, key="headline_banner_pad_x")
-            bn3.slider("Margine vert. banner", 4, 60, key="headline_banner_pad_y")
+            bc1, bc2, bc3 = st.columns(3)
+            bc1.color_picker("Sfondo banner", key="headline_banner_bg")
+            bc2.color_picker("Testo banner", key="headline_banner_text")
+            bc3.checkbox("Fascia piena", key="headline_banner_full_width")
+
+            bn1, bn2 = st.columns(2)
+            bn1.slider("Margine orizz. banner", 8, 90, key="headline_banner_pad_x")
+            bn2.slider("Margine vert. banner", 4, 60, key="headline_banner_pad_y")
 
         subtext = st.text_area(
             "Sottotitolo / Approfondimento",
@@ -1982,6 +2092,8 @@ config = {
     "big_number": big_number,
     "headline": headline,
     "headline_banner": headline_banner,
+    "headline_banner_bg": st.session_state["headline_banner_bg"],
+    "headline_banner_text": st.session_state["headline_banner_text"],
     "headline_banner_full_width": st.session_state["headline_banner_full_width"],
     "headline_banner_pad_x": st.session_state["headline_banner_pad_x"],
     "headline_banner_pad_y": st.session_state["headline_banner_pad_y"],
