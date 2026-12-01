@@ -181,6 +181,24 @@ st.markdown(
 # ==========================================
 # GESTIONE STATO E BRAND KIT (SESSION STATE)
 # ==========================================
+LAYOUT_OPTIONS = [
+    "Ritratti / Cerchi in riga",
+    "Ritratti / Cerchi in colonna",
+    "Ritratti / Cerchi ad arco superiore",
+    "Ritratti / Cerchi ad arco inferiore",
+    "Collage a tutta larghezza (basso)",
+    "Collage a tutta larghezza (alto)",
+    "Righe orizzontali a tutta larghezza (basso)",
+    "Righe orizzontali a tutta larghezza (alto)",
+]
+
+LEGACY_LAYOUT_MAP = {
+    "Orizzontale": "Ritratti / Cerchi in riga",
+    "Verticale": "Ritratti / Cerchi in colonna",
+    "Semicerchio (arco superiore)": "Ritratti / Cerchi ad arco superiore",
+    "Semicerchio (arco inferiore)": "Ritratti / Cerchi ad arco inferiore",
+}
+
 DEFAULT_STATE = {
     "template": "Dichiarazione / Citazione",
     "kicker": "Aggiornamento • Focus",
@@ -217,7 +235,7 @@ DEFAULT_STATE = {
     "subject_crop_y": 0.35,
     "subject_shape": "Cerchio",
     "subject_side_by_side": True,
-    "subject_layout": "Orizzontale",
+    "subject_layout": "Ritratti / Cerchi in riga",
     "subject_arc_depth": 70,
     "subject_position": "Sopra i testi",
     "collage_reserve_footer": True,
@@ -260,6 +278,9 @@ for _k, _v in DEFAULT_STATE.items():
     if _k not in st.session_state:
         st.session_state[_k] = _v
 
+if st.session_state.get("subject_layout") in LEGACY_LAYOUT_MAP:
+    st.session_state["subject_layout"] = LEGACY_LAYOUT_MAP[st.session_state["subject_layout"]]
+
 
 def apply_quick_layout_preset(preset_name: str):
     """Applica con un clic uno dei 3 layout preimpostati (eseguita tramite on_click)."""
@@ -279,7 +300,8 @@ def apply_quick_layout_preset(preset_name: str):
         st.session_state["bg_overlay_opacity"] = 0.75
         st.session_state["bg_fit_width"] = False
         st.session_state["bg_offset_y"] = 0.50
-        st.session_state["subject_layout"] = "Orizzontale"
+        st.session_state["subject_layout"] = "Ritratti / Cerchi in riga"
+        st.session_state["subject_shape"] = "Cerchio"
         st.session_state["subject_size"] = 220
         st.session_state["subject_gap"] = 28
         st.session_state["text_shadow"] = True
@@ -336,9 +358,11 @@ def apply_quick_layout_preset(preset_name: str):
 
 
 def apply_brand_kit(data: dict):
+    data = dict(data)
     if "subject_circle" in data and "subject_shape" not in data:
-        data = dict(data)
         data["subject_shape"] = "Cerchio" if data["subject_circle"] else "Originale"
+    if data.get("subject_layout") in LEGACY_LAYOUT_MAP:
+        data["subject_layout"] = LEGACY_LAYOUT_MAP[data["subject_layout"]]
     for key in DEFAULT_STATE:
         if key in data and not key.startswith("mobile_"):
             st.session_state[key] = data[key]
@@ -921,7 +945,7 @@ def compute_subjects_geometry(
 
     positions = []
 
-    if layout == "Verticale":
+    if layout in ("Verticale", "Ritratti / Cerchi in colonna"):
         total_h = sum(h for _, h in item_sizes) + (count - 1) * gap
         cur_y = box_y
         for idx, (iw, ih) in enumerate(item_sizes):
@@ -950,11 +974,11 @@ def compute_subjects_geometry(
         cy = box_y
 
         if count >= 2:
-            if layout == "Semicerchio (arco superiore)":
+            if layout in ("Semicerchio (arco superiore)", "Ritratti / Cerchi ad arco superiore"):
                 is_center = (count == 3 and idx == 1)
                 if not is_center:
                     cy += arc_depth
-            elif layout == "Semicerchio (arco inferiore)":
+            elif layout in ("Semicerchio (arco inferiore)", "Ritratti / Cerchi ad arco inferiore"):
                 is_center = (count == 3 and idx == 1) or (count == 2 and idx == 1)
                 if is_center:
                     cy += arc_depth
@@ -1075,7 +1099,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
         if opened is not None:
             subjects.append(opened)
 
-    subj_layout = cfg.get("subject_layout", "Orizzontale")
+    subj_layout = cfg.get("subject_layout", "Ritratti / Cerchi in riga")
     subj_pos = cfg.get("subject_position", "Sopra i testi")
     subj_shape = cfg.get("subject_shape", "Cerchio")
 
@@ -1203,7 +1227,8 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
     y = top_limit
     content_max_w = W - (2 * pad)
 
-    if len(subjects) > 1 and subj_layout not in ("Verticale",) and not is_full_bleed_collage:
+    is_vertical_stack = subj_layout in ("Verticale", "Ritratti / Cerchi in colonna")
+    if len(subjects) > 1 and not is_vertical_stack and not is_full_bleed_collage:
         max_fit_sw = (content_max_w - (len(subjects) - 1) * gap_scaled) // len(subjects)
         sw_scaled = max(60, min(sw_scaled, max_fit_sw))
 
@@ -1212,7 +1237,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
         and not is_full_bleed_collage
         and cfg["subject_side_by_side"]
         and not is_tall
-        and (len(subjects) == 1 or subj_layout == "Verticale")
+        and (len(subjects) == 1 or is_vertical_stack)
     )
 
     subject_box = None
@@ -1226,7 +1251,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
             sw=sw_scaled,
             gap=gap_scaled,
             shape=subj_shape,
-            layout="Verticale",
+            layout="Ritratti / Cerchi in colonna",
             arc_depth=0,
             align="Sinistra",
             indiv_offsets=indiv_offsets,
@@ -1298,7 +1323,6 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
     v_align = cfg.get("vertical_align", "Centrato")
     if v_align == "Centrato":
         if subjects and is_full_bleed_collage and "basso" in subj_layout and collage_y is not None:
-            # Ancora il centro del banner esattamente sulla giunzione tra foto superiore e collage inferiore in ogni formato
             y = collage_y - (block_h // 2)
         elif subjects and is_full_bleed_collage and "alto" in subj_layout and collage_bottom_bound is not None:
             y = collage_bottom_bound - (block_h // 2)
@@ -1673,16 +1697,7 @@ def render_media_and_colors(t_media, t_colori):
             ly1, ly2 = st.columns(2)
             subject_layout = ly1.selectbox(
                 "Disposizione foto",
-                [
-                    "Orizzontale",
-                    "Verticale",
-                    "Semicerchio (arco superiore)",
-                    "Semicerchio (arco inferiore)",
-                    "Collage a tutta larghezza (basso)",
-                    "Collage a tutta larghezza (alto)",
-                    "Righe orizzontali a tutta larghezza (basso)",
-                    "Righe orizzontali a tutta larghezza (alto)",
-                ],
+                LAYOUT_OPTIONS,
                 key="subject_layout",
             )
             is_collage_mode = subject_layout in (
@@ -1691,23 +1706,43 @@ def render_media_and_colors(t_media, t_colori):
                 "Righe orizzontali a tutta larghezza (basso)",
                 "Righe orizzontali a tutta larghezza (alto)",
             )
-            if "Semicerchio" in subject_layout:
-                subject_arc_depth = ly2.slider(
+            subject_shape = ly2.selectbox(
+                "Forma foto",
+                ["Cerchio", "Quadrato", "Originale"],
+                key="subject_shape",
+                disabled=is_collage_mode,
+                help="Per usare i cerchi seleziona una disposizione 'Ritratti / Cerchi'",
+            )
+
+            opt1, opt2 = st.columns(2)
+            if "arco" in subject_layout:
+                subject_arc_depth = opt1.slider(
                     "Curvatura arco (px)", 20, 220, step=5, key="subject_arc_depth"
                 )
             elif is_collage_mode and "basso" in subject_layout:
-                collage_reserve_footer = ly2.checkbox(
+                collage_reserve_footer = opt1.checkbox(
                     "Riserva fascia footer sotto al collage",
                     key="collage_reserve_footer",
                 )
                 subject_arc_depth = st.session_state.get("subject_arc_depth", DEFAULT_STATE["subject_arc_depth"])
-            elif not is_collage_mode and (len(subject_files) == 1 or subject_layout == "Verticale"):
-                subject_side_by_side = ly2.checkbox(
+            elif not is_collage_mode and (
+                len(subject_files) == 1 or subject_layout == "Ritratti / Cerchi in colonna"
+            ):
+                subject_side_by_side = opt1.checkbox(
                     "Affianca colonna al testo", key="subject_side_by_side"
                 )
                 subject_arc_depth = st.session_state.get("subject_arc_depth", DEFAULT_STATE["subject_arc_depth"])
             else:
                 subject_arc_depth = st.session_state.get("subject_arc_depth", DEFAULT_STATE["subject_arc_depth"])
+
+            if not is_collage_mode:
+                subject_position = opt2.selectbox(
+                    "Posizione rispetto ai testi",
+                    ["Sopra i testi", "Sotto i testi"],
+                    key="subject_position",
+                )
+            else:
+                subject_position = st.session_state.get("subject_position", DEFAULT_STATE["subject_position"])
 
             collage_reserve_footer = st.session_state.get(
                 "collage_reserve_footer", DEFAULT_STATE["collage_reserve_footer"]
@@ -1741,22 +1776,6 @@ def render_media_and_colors(t_media, t_colori):
                 step=0.05,
                 key="subject_crop_x",
             )
-
-            if not is_collage_mode:
-                opt1, opt2 = st.columns(2)
-                subject_shape = opt1.selectbox(
-                    "Forma foto",
-                    ["Cerchio", "Quadrato", "Originale"],
-                    key="subject_shape",
-                )
-                subject_position = opt2.selectbox(
-                    "Posizione rispetto ai testi",
-                    ["Sopra i testi", "Sotto i testi"],
-                    key="subject_position",
-                )
-            else:
-                subject_shape = st.session_state.get("subject_shape", DEFAULT_STATE["subject_shape"])
-                subject_position = st.session_state.get("subject_position", DEFAULT_STATE["subject_position"])
 
             with st.expander("Posizione e inquadratura singola foto (1, 2, 3)"):
                 st.caption("Sposta ogni singola foto rispetto alla disposizione scelta o regola l'inquadratura verticale:")
