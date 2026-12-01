@@ -1111,6 +1111,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
     reserve_footer = cfg.get("collage_reserve_footer", True) and has_footer_content and ("basso" in subj_layout)
     footer_reserved_h = (H - footer_y + int(12 * scale)) if reserve_footer else 0
 
+    collage_y = None
     collage_bottom_bound = None
 
     if subjects and is_full_bleed_cols:
@@ -1296,15 +1297,21 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
 
     v_align = cfg.get("vertical_align", "Centrato")
     if v_align == "Centrato":
-        top_ref = top_limit if (logo_img is not None and cfg["logo_position"].startswith("In alto")) else 0
-        bottom_ref = footer_y if has_footer_content else H
-        y = max(top_limit, top_ref + (bottom_ref - top_ref - block_h) // 2)
+        if subjects and is_full_bleed_collage and "basso" in subj_layout and collage_y is not None:
+            # Ancora il centro del banner esattamente sulla giunzione tra foto superiore e collage inferiore in ogni formato
+            y = collage_y - (block_h // 2)
+        elif subjects and is_full_bleed_collage and "alto" in subj_layout and collage_bottom_bound is not None:
+            y = collage_bottom_bound - (block_h // 2)
+        else:
+            top_ref = top_limit if (logo_img is not None and cfg["logo_position"].startswith("In alto")) else 0
+            bottom_ref = footer_y if has_footer_content else H
+            y = max(top_limit, top_ref + (bottom_ref - top_ref - block_h) // 2)
     elif v_align == "In basso":
         available_h = max(0, bottom_limit - y)
         if block_h < available_h:
             y += available_h - block_h
 
-    y += int(cfg.get("vertical_offset", 0) * scale)
+    y += int(cfg.get("vertical_offset", 0) * height_scale)
     y = max(int(12 * scale), min(H - int(60 * scale), y))
 
     base_x = pad + int(cfg.get("horizontal_offset", 0) * scale)
