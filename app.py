@@ -431,7 +431,7 @@ def export_brand_kit_json() -> str:
 @st.cache_resource
 def _get_browser_uploader_component():
     """Crea una sola volta il componente bidirezionale per il ridimensionamento lato browser."""
-    comp_dir = os.path.join("/tmp", "kardio_client_uploader_v3")
+    comp_dir = os.path.join("/tmp", "kardio_client_uploader_v4")
     os.makedirs(comp_dir, exist_ok=True)
     index_path = os.path.join(comp_dir, "index.html")
     html_code = """<!DOCTYPE html>
@@ -470,10 +470,10 @@ def _get_browser_uploader_component():
     <div id="lbl" class="lbl">Caricamento rapido da Smartphone / Tablet</div>
     <label id="btn" class="btn" for="fileInput">Scegli Immagine (Auto-ridimensionata)</label>
     <input id="fileInput" type="file" accept="image/*" />
-    <div id="status" class="status">Ottimizzazione automatica sul dispositivo prima dell'invio</div>
+    <div id="status" class="status">Ottimizzazione leggera sul dispositivo (anti-blocco mobile)</div>
   </div>
   <script>
-    let cfg = { maxSide: 1800, maxFiles: 1, quality: 0.90, outputFormat: "image/jpeg" };
+    let cfg = { maxSide: 1280, maxFiles: 1, quality: 0.84, outputFormat: "image/jpeg" };
 
     function sendToStreamlit(type, data) {
       window.parent.postMessage(Object.assign({
@@ -486,9 +486,9 @@ def _get_browser_uploader_component():
       if (!args) return;
       if (args.label) document.getElementById("lbl").textContent = args.label;
       if (args.button_text) document.getElementById("btn").textContent = args.button_text;
-      cfg.maxSide = args.max_side || 1800;
+      cfg.maxSide = args.max_side || 1280;
       cfg.maxFiles = args.max_files || 1;
-      cfg.quality = args.quality || 0.90;
+      cfg.quality = args.quality || 0.84;
       cfg.outputFormat = args.output_format || "image/jpeg";
       const inp = document.getElementById("fileInput");
       if (cfg.maxFiles > 1) {
@@ -531,9 +531,19 @@ def _get_browser_uploader_component():
             const ctx = canvas.getContext("2d");
             ctx.clearRect(0, 0, w, h);
             ctx.drawImage(img, 0, 0, w, h);
-            const dataUrl = outputFormat === "image/png"
+
+            let currentQ = quality;
+            let dataUrl = outputFormat === "image/png"
               ? canvas.toDataURL("image/png")
-              : canvas.toDataURL("image/jpeg", quality);
+              : canvas.toDataURL("image/jpeg", currentQ);
+
+            if (outputFormat !== "image/png") {
+              while (dataUrl.length > 300000 && currentQ > 0.55) {
+                currentQ -= 0.08;
+                dataUrl = canvas.toDataURL("image/jpeg", currentQ);
+              }
+            }
+
             resolve({
               name: file.name,
               data: dataUrl.split(",")[1],
@@ -552,7 +562,7 @@ def _get_browser_uploader_component():
       const files = Array.from(ev.target.files || []).slice(0, cfg.maxFiles);
       if (!files.length) return;
       const statusEl = document.getElementById("status");
-      statusEl.textContent = "Ridimensionamento in corso...";
+      statusEl.textContent = "Ottimizzazione in corso...";
       try {
         const results = [];
         for (const f of files) {
@@ -560,7 +570,7 @@ def _get_browser_uploader_component():
           results.push(item);
         }
         const totalKb = results.reduce((acc, r) => acc + r.kb, 0);
-        statusEl.textContent = "Pronti " + results.length + " file (" + totalKb + " KB totali)";
+        statusEl.textContent = "Inviate " + results.length + " foto (" + totalKb + " KB totali)";
         sendToStreamlit("streamlit:setComponentValue", {
           value: {
             id: Date.now(),
@@ -576,22 +586,18 @@ def _get_browser_uploader_component():
 </html>"""
     with open(index_path, "w", encoding="utf-8") as f:
         f.write(html_code)
-    return components.declare_component("kardio_client_uploader_v3", path=comp_dir)
+    return components.declare_component("kardio_client_uploader_v4", path=comp_dir)
 
 
 def client_resized_uploader(
     label: str,
     button_text: str,
-    max_side: int = 1800,
+    max_side: int = 1280,
     max_files: int = 1,
-    quality: float = 0.90,
+    quality: float = 0.84,
     output_format: str = "image/jpeg",
     key: str = "client_up",
 ) -> tuple[int | None, list[bytes]]:
-    """
-    Ridimensiona le immagini direttamente nel browser del telefono/tablet prima
-    di inviarle al server, mantenendo PNG trasparente se output_format='image/png'.
-    """
     comp_fn = _get_browser_uploader_component()
     res = comp_fn(
         label=label,
@@ -738,11 +744,6 @@ def fit_width_canvas(
     offset_y: float = 0.0,
     zoom: float = 1.0,
 ) -> Image.Image:
-    """
-    Adatta l'immagine alla larghezza W senza tagliare i bordi orizzontali su formati quadrati/orizzontali,
-    e su formati verticali (Portrait/Story) scala proporzionalmente l'altezza in modo che la parte
-    superiore della card non lasci bande vuote.
-    """
     canvas = Image.new("RGBA", (target_w, target_h), bg_color)
     h_scale = max(1.0, target_h / float(target_w))
     base_ratio = (target_w / image.width) * (h_scale ** 0.72)
@@ -1063,7 +1064,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
     is_tall = (H / W) >= 1.5
     has_bottom_logo = logo_img is not None and cfg["logo_position"].startswith("In basso")
     has_footer_content = bool(cfg["author"]) or has_bottom_logo or cfg["show_footer_line"]
-    footer_bottom_margin = int(H * 0.055) if is_tall else max(int(26 * scale), int(pad * 0.65))
+    footer_bottom_margin = int(H * 0.055) if is_tall else int(pad * 0.65)
     footer_block_h = max(s_author if cfg["author"] else 0, logo_h_scaled if has_bottom_logo else 0)
     footer_y = H - footer_bottom_margin - footer_block_h
 
@@ -1108,7 +1109,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
 
     # Riserva fascia dedicata per il footer quando il collage è in basso
     reserve_footer = cfg.get("collage_reserve_footer", True) and has_footer_content and ("basso" in subj_layout)
-    footer_reserved_h = (H - footer_y + int(22 * scale)) if reserve_footer else 0
+    footer_reserved_h = (H - footer_y + int(12 * scale)) if reserve_footer else 0
 
     collage_bottom_bound = None
 
@@ -1304,7 +1305,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
             y += available_h - block_h
 
     y += int(cfg.get("vertical_offset", 0) * scale)
-    y = max(int(24 * scale), min(H - int(80 * scale), y))
+    y = max(int(12 * scale), min(H - int(60 * scale), y))
 
     base_x = pad + int(cfg.get("horizontal_offset", 0) * scale)
     if side_column_mode and h_align == "Destra":
@@ -1571,8 +1572,9 @@ def render_media_and_colors(t_media, t_colori):
         bg_token, mob_bg = client_resized_uploader(
             label="Caricamento rapido da Smartphone / Tablet",
             button_text="Scegli Sfondo o Ritaglio (Auto-ridimensionato)",
-            max_side=1800,
+            max_side=1280,
             max_files=1,
+            quality=0.84,
             output_format="image/jpeg",
             key="mob_bg_up",
         )
@@ -1585,8 +1587,7 @@ def render_media_and_colors(t_media, t_colori):
                 st.session_state["mobile_bg_bytes"] = None
                 st.rerun()
 
-        with st.expander("Oppure carica file originale da PC"):
-            bg_file_pc = st.file_uploader("Carica sfondo (JPG, PNG, WEBP)", key="bg_up")
+        bg_file_pc = st.file_uploader("Caricamento diretto (alternativo / PC)", key="bg_up")
 
         bg_image = (
             st.session_state.get("mobile_bg_bytes")
@@ -1623,8 +1624,9 @@ def render_media_and_colors(t_media, t_colori):
         subj_token, mob_subjs = client_resized_uploader(
             label="Caricamento rapido da Smartphone / Tablet (1–3 foto)",
             button_text="Scegli da 1 a 3 Foto (Auto-ridimensionate)",
-            max_side=1400,
+            max_side=960,
             max_files=3,
+            quality=0.80,
             output_format="image/jpeg",
             key="mob_subj_up",
         )
@@ -1641,12 +1643,11 @@ def render_media_and_colors(t_media, t_colori):
                 st.session_state["mobile_subj_bytes"] = []
                 st.rerun()
 
-        with st.expander("Oppure carica file originali da PC"):
-            subj_files_pc = st.file_uploader(
-                "Seleziona da 1 a 3 foto (volti, relatori o dettagli)",
-                accept_multiple_files=True,
-                key="subj_up",
-            )
+        subj_files_pc = st.file_uploader(
+            "Caricamento diretto da galleria o PC (seleziona 1–3 foto)",
+            accept_multiple_files=True,
+            key="subj_up",
+        )
 
         subject_files = (
             st.session_state.get("mobile_subj_bytes")
@@ -1786,7 +1787,7 @@ def render_media_and_colors(t_media, t_colori):
         logo_token, mob_logo = client_resized_uploader(
             label="Caricamento rapido da Smartphone / Tablet (mantiene trasparenza)",
             button_text="Scegli Logo (Auto-ridimensionato)",
-            max_side=800,
+            max_side=640,
             max_files=1,
             output_format="image/png",
             key="mob_logo_up",
@@ -1800,8 +1801,7 @@ def render_media_and_colors(t_media, t_colori):
                 st.session_state["mobile_logo_bytes"] = None
                 st.rerun()
 
-        with st.expander("Oppure carica file originale da PC"):
-            logo_file_pc = st.file_uploader("Carica Logo (PNG trasparente)", key="logo_up")
+        logo_file_pc = st.file_uploader("Caricamento diretto Logo (PNG trasparente)", key="logo_up")
 
         logo_file = (
             st.session_state.get("mobile_logo_bytes")
@@ -2111,7 +2111,7 @@ with controls_container:
 
         st.markdown("**Margini & Struttura**")
         s1, s2, s3 = st.columns(3)
-        padding = s1.slider("Margine (px)", 30, 180, key="padding")
+        padding = s1.slider("Margine (px)", 0, 180, key="padding")
         line_spacing = s2.slider("Interlinea", 1.0, 1.6, step=0.02, key="line_spacing")
         bar_width = s3.slider("Bordo (px)", 0, 60, key="bar_width")
 
