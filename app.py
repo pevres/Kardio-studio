@@ -600,6 +600,47 @@ def draw_text_with_optional_shadow(
     draw.text((x, y), text, font=font, fill=fill)
 
 
+def _parse_highlight_segments(text: str) -> list[tuple[str, bool]]:
+    """Divide il testo in segmenti (testo_pulito, is_highlighted) gestendo *parola* o *più parole*."""
+    if not text:
+        return []
+    parts = re.split(r"(\*[^*]+\*)", text)
+    segments = []
+    for part in parts:
+        if not part:
+            continue
+        if len(part) >= 2 and part.startswith("*") and part.endswith("*"):
+            segments.append((part[1:-1], True))
+        else:
+            segments.append((part.replace("*", ""), False))
+    return segments
+
+
+def _tokenize_highlighted_words(text: str) -> list[list[tuple[str, bool]]]:
+    """Restituisce una lista di parole; ogni parola è una lista di sub-segmenti (testo, is_highlighted)."""
+    if not text:
+        return []
+    segments = _parse_highlight_segments(text)
+    words: list[list[tuple[str, bool]]] = []
+    current_word: list[tuple[str, bool]] = []
+
+    for seg_text, is_hl in segments:
+        chunks = re.split(r"(\s+)", seg_text)
+        for ch in chunks:
+            if not ch:
+                continue
+            if ch.isspace():
+                if current_word:
+                    words.append(current_word)
+                    current_word = []
+            else:
+                current_word.append((ch, is_hl))
+
+    if current_word:
+        words.append(current_word)
+    return words
+
+
 def measure_highlighted_text_metrics(
     draw: ImageDraw.ImageDraw,
     text: str,
@@ -610,21 +651,21 @@ def measure_highlighted_text_metrics(
     """Restituisce (altezza_totale, larghezza_massima_riga)."""
     if not text:
         return 0, 0
-    words = text.split()
+    words = _tokenize_highlighted_words(text)
     lines_w = []
     current_line = []
     current_w = 0
     space_w = draw.textbbox((0, 0), " ", font=font)[2]
 
-    for w in words:
-        clean_w = w.replace("*", "")
+    for word_segs in words:
+        clean_w = "".join(t for t, _ in word_segs)
         w_width = draw.textbbox((0, 0), clean_w, font=font)[2]
         if current_line and (current_w + space_w + w_width > max_width):
             lines_w.append(current_w)
-            current_line = [w]
+            current_line = [word_segs]
             current_w = w_width
         else:
-            current_line.append(w)
+            current_line.append(word_segs)
             current_w += (space_w if len(current_line) > 1 else 0) + w_width
     if current_line:
         lines_w.append(current_w)
@@ -661,21 +702,21 @@ def draw_highlighted_text(
     shadow_offset: int = 3,
     force_single_color: bool = False,
 ) -> int:
-    words = text.split()
+    words = _tokenize_highlighted_words(text)
     lines = []
     current_line = []
     current_w = 0
     space_w = draw.textbbox((0, 0), " ", font=font)[2]
 
-    for w in words:
-        clean_w = w.replace("*", "")
+    for word_segs in words:
+        clean_w = "".join(t for t, _ in word_segs)
         w_width = draw.textbbox((0, 0), clean_w, font=font)[2]
         if current_line and (current_w + space_w + w_width > max_width):
             lines.append((current_line, current_w))
-            current_line = [w]
+            current_line = [word_segs]
             current_w = w_width
         else:
-            current_line.append(w)
+            current_line.append(word_segs)
             current_w += (space_w if len(current_line) > 1 else 0) + w_width
     if current_line:
         lines.append((current_line, current_w))
@@ -683,8 +724,7 @@ def draw_highlighted_text(
     bbox = draw.textbbox((0, 0), "Ag", font=font)
     line_h = int((bbox[3] - bbox[1]) * line_spacing)
 
-    in_highlight = False
-    for line_tokens, line_w in lines:
+    for line_words, line_w in lines:
         if align == "Centrato":
             cursor_x = x + max(0, (max_width - line_w) // 2)
         elif align == "Destra":
@@ -692,32 +732,64 @@ def draw_highlighted_text(
         else:
             cursor_x = x
 
-        for token in line_tokens:
-            starts = token.startswith("*")
-            ends = token.endswith("*") and len(token) > 1
-            if starts:
-                in_highlight = True
-
-            clean_token = token.strip("*")
-            color = base_color if force_single_color else (highlight_color if in_highlight else base_color)
-
-            draw_text_with_optional_shadow(
-                draw,
-                (cursor_x, y),
-                clean_token,
-                font=font,
-                fill=color,
-                shadow=shadow,
-                shadow_offset=shadow_offset,
-            )
-            tok_w = draw.textbbox((0, 0), clean_token + " ", font=font)[2]
-            cursor_x += tok_w
-
-            if ends:
-                in_highlight = False
+        for w_idx, word_segs in enumerate(line_words):
+            for seg_text, is_hl in word_segs:
+                color = base_color if force_single_color else (highlight_color if is_hl else base_color)
+                draw_text_with_optional_shadow(
+                    draw,
+                    (cursor_x, y),
+                    seg_text,
+                    font=font,
+                    fill=color,
+                    shadow=shadow,
+                    shadow_offset=shadow_offset,
+                )
+                seg_w = draw.textbbox((0, 0), seg_text, font=font)[2]
+                cursor_x += seg_w
+            if w_idx < len(line_words) - 1:
+                cursor_x += space_w
         y += line_h
 
     return y
+
+
+def draw_highlighted_single_line(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    base_x: int,
+    y: int,
+    box_w: int,
+    font: ImageFont.FreeTypeFont,
+    base_color: str,
+    highlight_color: str,
+    align: str = "Sinistra",
+    shadow: bool = False,
+    shadow_offset: int = 3,
+):
+    """Disegna una singola riga di testo supportando *parola* evidenziata tra asterischi."""
+    segments = _parse_highlight_segments(text)
+    clean_full = "".join(s for s, _ in segments)
+    tw = draw.textbbox((0, 0), clean_full, font=font)[2]
+
+    if align == "Centrato":
+        cursor_x = base_x + max(0, (box_w - tw) // 2)
+    elif align == "Destra":
+        cursor_x = base_x + max(0, box_w - tw)
+    else:
+        cursor_x = base_x
+
+    for seg_text, is_hl in segments:
+        color = highlight_color if is_hl else base_color
+        draw_text_with_optional_shadow(
+            draw,
+            (cursor_x, y),
+            seg_text,
+            font=font,
+            fill=color,
+            shadow=shadow,
+            shadow_offset=shadow_offset,
+        )
+        cursor_x += draw.textbbox((0, 0), seg_text, font=font)[2]
 
 
 def compute_subjects_geometry(
@@ -1171,48 +1243,51 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
         )
         y += drawn_h + int(pad * 0.45)
 
-    def aligned_single_line_x(line_text: str, font: ImageFont.FreeTypeFont, box_w: int) -> int:
-        tw = draw.textbbox((0, 0), line_text, font=font)[2]
-        if h_align == "Centrato":
-            return base_x + max(0, (box_w - tw) // 2)
-        elif h_align == "Destra":
-            return base_x + max(0, box_w - tw)
-        return base_x
-
-    # 7. OCCHIELLO / KICKER
+    # 7. OCCHIELLO / KICKER (con supporto *asterischi*)
     if cfg["kicker"]:
         kicker_str = cfg["kicker"].upper()
-        kx = aligned_single_line_x(kicker_str, f_kicker, content_max_w)
-        draw_text_with_optional_shadow(
-            draw,
-            (kx, y),
-            kicker_str,
+        draw_highlighted_single_line(
+            draw=draw,
+            text=kicker_str,
+            base_x=base_x,
+            y=y,
+            box_w=content_max_w,
             font=f_kicker,
-            fill=cfg["accent_color"],
+            base_color=cfg["accent_color"],
+            highlight_color=cfg["text_color"],
+            align=h_align,
             shadow=shadow_on,
             shadow_offset=shadow_off,
         )
         y += int(s_kicker * 1.8)
 
-    # 8. DATO GIGANTE
+    # 8. DATO GIGANTE (con supporto *asterischi*)
     if cfg["template"] == "Dato & Numeri" and cfg["big_number"]:
-        nx = aligned_single_line_x(cfg["big_number"], f_number, content_max_w)
-        draw_text_with_optional_shadow(
-            draw,
-            (nx, y),
-            cfg["big_number"],
+        draw_highlighted_single_line(
+            draw=draw,
+            text=cfg["big_number"],
+            base_x=base_x,
+            y=y,
+            box_w=content_max_w,
             font=f_number,
-            fill=cfg["accent_color"],
+            base_color=cfg["accent_color"],
+            highlight_color=cfg["text_color"],
+            align=h_align,
             shadow=shadow_on,
             shadow_offset=shadow_off,
         )
         y += int(s_number * 1.25)
 
-    # 9. TITOLO PRINCIPALE (CON EVENTUALE BANNER PIENO COLORATO DEDICATO)
+    # 9. TITOLO PRINCIPALE (CON EVENTUALE BANNER PIENO COLORATO DEDICATO E SUPPORTO *ASTERISCHI*)
     if cfg["headline"]:
         use_banner = cfg.get("headline_banner", False)
         banner_bg_col = cfg.get("headline_banner_bg", cfg["accent_color"])
         banner_txt_col = cfg.get("headline_banner_text", cfg["text_color"])
+        banner_hl_col = (
+            cfg["text_color"]
+            if banner_bg_col.lower() == cfg["accent_color"].lower()
+            else cfg["accent_color"]
+        )
 
         head_h, head_max_line_w = measure_highlighted_text_metrics(
             draw, cfg["headline"], f_head, content_max_w, cfg["line_spacing"]
@@ -1249,17 +1324,17 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
             y=y,
             font=f_head,
             base_color=banner_txt_col if use_banner else cfg["text_color"],
-            highlight_color=cfg["accent_color"],
+            highlight_color=banner_hl_col if use_banner else cfg["accent_color"],
             max_width=content_max_w,
             line_spacing=cfg["line_spacing"],
             align=h_align,
             shadow=False if use_banner else shadow_on,
             shadow_offset=shadow_off,
-            force_single_color=use_banner,
+            force_single_color=False,
         )
         y += int(s_head * 0.5)
 
-    # 10. SOTTOTITOLO
+    # 10. SOTTOTITOLO (con supporto *asterischi*)
     if cfg["subtext"]:
         sub_max_w = W - (2 * pad)
         if subject_box and side_column_mode and y < subject_box[3]:
@@ -1309,7 +1384,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
             accent_color=cfg["accent_color"],
         )
 
-    # 11. FOOTER
+    # 11. FOOTER (con supporto *asterischi* sulla firma/brand)
     if cfg["show_footer_line"]:
         max_line_w = W - (2 * pad)
         line_w = int(max_line_w * (cfg.get("footer_line_width_pct", 100) / 100.0))
@@ -1332,14 +1407,22 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
             else 0
         )
         author_x = pad
-        if has_bottom_logo and cfg["logo_position"] == "In basso a sinistra":
-            author_x = pad + logo_img.width + int(24 * scale)
-        draw_text_with_optional_shadow(
-            draw,
-            (author_x, text_y),
-            cfg["author"],
+        author_max_w = W - (2 * pad)
+        if has_bottom_logo:
+            if cfg["logo_position"] == "In basso a sinistra":
+                author_x = pad + logo_img.width + int(24 * scale)
+            author_max_w = max(80, author_max_w - logo_img.width - int(24 * scale))
+
+        draw_highlighted_single_line(
+            draw=draw,
+            text=cfg["author"],
+            base_x=author_x,
+            y=text_y,
+            box_w=author_max_w,
             font=f_author,
-            fill=cfg["text_color"],
+            base_color=cfg["text_color"],
+            highlight_color=cfg["accent_color"],
+            align="Sinistra",
             shadow=shadow_on,
             shadow_offset=shadow_off,
         )
@@ -1783,13 +1866,15 @@ with controls_container:
             ["Dichiarazione / Citazione", "Dato & Numeri", "Notizia / Flash"],
             key="template",
         )
+        st.caption("Suggerimento: racchiudi una o più parole tra `*asterischi*` in qualsiasi campo per evidenziarle.")
+
         kicker = st.text_input("Occhiello / Tema", key="kicker")
         big_number = ""
         if template == "Dato & Numeri":
             big_number = st.text_input("Numero / Dato principale", key="big_number")
 
         headline = st.text_area(
-            "Messaggio principale (usa *parola* tra asterischi per evidenziarla)",
+            "Messaggio principale",
             height=95,
             key="headline",
         )
