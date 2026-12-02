@@ -1704,23 +1704,6 @@ def render_media_and_colors(t_media, t_colori):
         accent_color = c2.color_picker("Accento", key="accent_color")
         text_color = c3.color_picker("Testo", key="text_color")
 
-        show_footer_line = st.checkbox("Mostra linea separatrice in basso", key="show_footer_line")
-        if show_footer_line:
-            fl1, fl2 = st.columns(2)
-            footer_line_width_pct = fl1.slider(
-                "Lunghezza linea (%)", 10, 100, step=5, key="footer_line_width_pct"
-            )
-            footer_line_thickness = fl2.slider(
-                "Spessore linea (px)", 1, 20, key="footer_line_thickness"
-            )
-        else:
-            footer_line_width_pct = st.session_state.get(
-                "footer_line_width_pct", DEFAULT_STATE["footer_line_width_pct"]
-            )
-            footer_line_thickness = st.session_state.get(
-                "footer_line_thickness", DEFAULT_STATE["footer_line_thickness"]
-            )
-
         st.divider()
         st.markdown("**Brand Kit (JSON)**")
         kit_json_str = export_brand_kit_json()
@@ -1775,7 +1758,6 @@ def render_media_and_colors(t_media, t_colori):
         collage_reserve_footer,
         logo_file, logo_height, logo_position,
         bg_color, accent_color, text_color,
-        show_footer_line, footer_line_width_pct, footer_line_thickness,
     )
 
 
@@ -1960,6 +1942,23 @@ with controls_container:
         line_spacing = s2.slider("Interlinea", 1.0, 1.6, step=0.02, key="line_spacing")
         bar_width = s3.slider("Bordo (px)", 0, 60, key="bar_width")
 
+        show_footer_line = st.checkbox("Mostra linea separatrice sopra la firma", key="show_footer_line")
+        if show_footer_line:
+            fl1, fl2 = st.columns(2)
+            footer_line_width_pct = fl1.slider(
+                "Lunghezza linea (%)", 10, 100, step=5, key="footer_line_width_pct"
+            )
+            footer_line_thickness = fl2.slider(
+                "Spessore linea (px)", 1, 20, key="footer_line_thickness"
+            )
+        else:
+            footer_line_width_pct = st.session_state.get(
+                "footer_line_width_pct", DEFAULT_STATE["footer_line_width_pct"]
+            )
+            footer_line_thickness = st.session_state.get(
+                "footer_line_thickness", DEFAULT_STATE["footer_line_thickness"]
+            )
+
         st.markdown("**Posizione & Leggibilità Testo**")
         va1, va2 = st.columns(2)
         horizontal_align = va1.selectbox(
@@ -1998,7 +1997,6 @@ with controls_container:
         collage_reserve_footer,
         logo_file, logo_height, logo_position,
         bg_color, accent_color, text_color,
-        show_footer_line, footer_line_width_pct, footer_line_thickness,
     ) = render_media_and_colors(t_media, t_colori)
 
 config = {
