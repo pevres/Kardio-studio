@@ -1,4 +1,3 @@
-import base64
 import hmac
 import io
 import json
@@ -7,7 +6,6 @@ import re
 import urllib.request
 import zipfile
 import streamlit as st
-import streamlit.components.v1 as components
 from PIL import Image, ImageDraw, ImageFont, ImageEnhance, ImageOps
 
 try:
@@ -104,9 +102,13 @@ st.markdown(
         min-height: 64px !important;
     }
     [data-testid="stFileUploader"] button {
-        min-height: 42px !important;
-        padding: 0.4rem 1rem !important;
+        min-height: 44px !important;
+        padding: 0.45rem 1rem !important;
         width: 100% !important;
+        background-color: #E11D48 !important;
+        color: #FFFFFF !important;
+        border: none !important;
+        font-weight: 600 !important;
     }
 
     /* Anteprima contenuta così si vede tutta la card (incluso il footer) senza scroll */
@@ -258,19 +260,12 @@ DEFAULT_STATE = {
     "bg_fit_width": False,
     "bg_offset_y": 0.50,
     "mobile_preview_top": False,
-    "mobile_bg_bytes": None,
-    "mobile_bg_token": None,
-    "mobile_subj_bytes": [],
-    "mobile_subj_token": None,
-    "mobile_logo_bytes": None,
-    "mobile_logo_token": None,
 }
 
 
 def reset_to_defaults():
     for k, v in DEFAULT_STATE.items():
-        if not k.startswith("mobile_"):
-            st.session_state[k] = v
+        st.session_state[k] = v
 
 
 # Ripristina eventuali chiavi di widget condizionali rimosse da Streamlit quando erano nascoste
@@ -364,7 +359,7 @@ def apply_brand_kit(data: dict):
     if data.get("subject_layout") in LEGACY_LAYOUT_MAP:
         data["subject_layout"] = LEGACY_LAYOUT_MAP[data["subject_layout"]]
     for key in DEFAULT_STATE:
-        if key in data and not key.startswith("mobile_"):
+        if key in data:
             st.session_state[key] = data[key]
 
 
@@ -450,201 +445,6 @@ def export_brand_kit_json() -> str:
 
 
 # ==========================================
-# UPLOADER CON COMPRESSIONE LATO BROWSER (HTML5 CANVAS)
-# ==========================================
-@st.cache_resource
-def _get_browser_uploader_component():
-    """Crea una sola volta il componente bidirezionale per il ridimensionamento lato browser."""
-    comp_dir = os.path.join("/tmp", "kardio_client_uploader_v4")
-    os.makedirs(comp_dir, exist_ok=True)
-    index_path = os.path.join(comp_dir, "index.html")
-    html_code = """<!DOCTYPE html>
-<html>
-<head>
-<style>
-  * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-  body { margin: 0; padding: 2px; background: transparent; color: #FAFAFA; }
-  .box {
-    border: 1px dashed rgba(250, 250, 250, 0.35);
-    border-radius: 10px;
-    padding: 10px 12px;
-    background: rgba(255, 255, 255, 0.04);
-  }
-  .lbl { font-size: 13px; font-weight: 600; margin-bottom: 8px; color: #E4E4E7; }
-  .btn {
-    display: block;
-    width: 100%;
-    padding: 11px 14px;
-    background: #E11D48;
-    color: #FFFFFF;
-    text-align: center;
-    border-radius: 8px;
-    font-size: 14px;
-    font-weight: 600;
-    cursor: pointer;
-    user-select: none;
-  }
-  .btn:active { opacity: 0.85; }
-  .status { font-size: 12px; color: #A1A1AA; margin-top: 6px; min-height: 16px; }
-  input[type="file"] { display: none; }
-</style>
-</head>
-<body>
-  <div class="box">
-    <div id="lbl" class="lbl">Caricamento rapido da Smartphone / Tablet</div>
-    <label id="btn" class="btn" for="fileInput">Scegli Immagine (Auto-ridimensionata)</label>
-    <input id="fileInput" type="file" accept="image/*" />
-    <div id="status" class="status">Ottimizzazione leggera sul dispositivo (anti-blocco mobile)</div>
-  </div>
-  <script>
-    let cfg = { maxSide: 1280, maxFiles: 1, quality: 0.84, outputFormat: "image/jpeg" };
-
-    function sendToStreamlit(type, data) {
-      window.parent.postMessage(Object.assign({
-        isStreamlitMessage: true,
-        type: type
-      }, data), "*");
-    }
-
-    function applyArgs(args) {
-      if (!args) return;
-      if (args.label) document.getElementById("lbl").textContent = args.label;
-      if (args.button_text) document.getElementById("btn").textContent = args.button_text;
-      cfg.maxSide = args.max_side || 1280;
-      cfg.maxFiles = args.max_files || 1;
-      cfg.quality = args.quality || 0.84;
-      cfg.outputFormat = args.output_format || "image/jpeg";
-      const inp = document.getElementById("fileInput");
-      if (cfg.maxFiles > 1) {
-        inp.setAttribute("multiple", "multiple");
-      } else {
-        inp.removeAttribute("multiple");
-      }
-      sendToStreamlit("streamlit:setFrameHeight", { height: 112 });
-    }
-
-    window.addEventListener("message", (event) => {
-      if (event.data && event.data.type === "streamlit:render") {
-        applyArgs(event.data.args);
-      }
-    });
-
-    sendToStreamlit("streamlit:componentReady", { apiVersion: 1 });
-    sendToStreamlit("streamlit:setFrameHeight", { height: 112 });
-
-    function compressFile(file, maxSide, quality, outputFormat) {
-      return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = (e) => {
-          const img = new Image();
-          img.onload = () => {
-            let w = img.width;
-            let h = img.height;
-            if (Math.max(w, h) > maxSide) {
-              if (w >= h) {
-                h = Math.round(h * (maxSide / w));
-                w = maxSide;
-              } else {
-                w = Math.round(w * (maxSide / h));
-                h = maxSide;
-              }
-            }
-            const canvas = document.createElement("canvas");
-            canvas.width = w;
-            canvas.height = h;
-            const ctx = canvas.getContext("2d");
-            ctx.clearRect(0, 0, w, h);
-            ctx.drawImage(img, 0, 0, w, h);
-
-            let currentQ = quality;
-            let dataUrl = outputFormat === "image/png"
-              ? canvas.toDataURL("image/png")
-              : canvas.toDataURL("image/jpeg", currentQ);
-
-            if (outputFormat !== "image/png") {
-              while (dataUrl.length > 300000 && currentQ > 0.55) {
-                currentQ -= 0.08;
-                dataUrl = canvas.toDataURL("image/jpeg", currentQ);
-              }
-            }
-
-            resolve({
-              name: file.name,
-              data: dataUrl.split(",")[1],
-              kb: Math.round((dataUrl.length * 3) / 4 / 1024)
-            });
-          };
-          img.onerror = reject;
-          img.src = e.target.result;
-        };
-        reader.onerror = reject;
-        reader.readAsDataURL(file);
-      });
-    }
-
-    document.getElementById("fileInput").addEventListener("change", async (ev) => {
-      const files = Array.from(ev.target.files || []).slice(0, cfg.maxFiles);
-      if (!files.length) return;
-      const statusEl = document.getElementById("status");
-      statusEl.textContent = "Ottimizzazione in corso...";
-      try {
-        const results = [];
-        for (const f of files) {
-          const item = await compressFile(f, cfg.maxSide, cfg.quality, cfg.outputFormat);
-          results.push(item);
-        }
-        const totalKb = results.reduce((acc, r) => acc + r.kb, 0);
-        statusEl.textContent = "Inviate " + results.length + " foto (" + totalKb + " KB totali)";
-        sendToStreamlit("streamlit:setComponentValue", {
-          value: {
-            id: Date.now(),
-            items: results
-          }
-        });
-      } catch (err) {
-        statusEl.textContent = "Errore lettura immagine nel browser.";
-      }
-    });
-  </script>
-</body>
-</html>"""
-    with open(index_path, "w", encoding="utf-8") as f:
-        f.write(html_code)
-    return components.declare_component("kardio_client_uploader_v4", path=comp_dir)
-
-
-def client_resized_uploader(
-    label: str,
-    button_text: str,
-    max_side: int = 1280,
-    max_files: int = 1,
-    quality: float = 0.84,
-    output_format: str = "image/jpeg",
-    key: str = "client_up",
-) -> tuple[int | None, list[bytes]]:
-    comp_fn = _get_browser_uploader_component()
-    res = comp_fn(
-        label=label,
-        button_text=button_text,
-        max_side=max_side,
-        max_files=max_files,
-        quality=quality,
-        output_format=output_format,
-        key=key,
-        default=None,
-    )
-    if isinstance(res, dict) and res.get("items"):
-        decoded = []
-        for item in res["items"]:
-            try:
-                decoded.append(base64.b64decode(item["data"]))
-            except Exception:
-                pass
-        return res.get("id"), decoded
-    return None, []
-
-
-# ==========================================
 # GESTIONE FONT TRUETYPE
 # ==========================================
 @st.cache_resource
@@ -705,7 +505,7 @@ def load_font(size: int, bold: bool = False):
 # ==========================================
 # MOTORE GRAFICO PILLOW (CON CACHE ANTI-CRASH RAM)
 # ==========================================
-@st.cache_data(max_entries=12, show_spinner=False)
+@st.cache_data(max_entries=16, show_spinner=False)
 def _decode_image_bytes(raw_bytes: bytes, max_side: int) -> Image.Image | None:
     """Decodifica e ridimensiona subito l'immagine in RAM."""
     try:
@@ -718,8 +518,8 @@ def _decode_image_bytes(raw_bytes: bytes, max_side: int) -> Image.Image | None:
         return None
 
 
-def open_uploaded_image(source, max_side: int = 1800) -> Image.Image | None:
-    """Accetta sia UploadedFile di Streamlit sia bytes già compressi dal browser."""
+def open_uploaded_image(source, max_side: int = 1600) -> Image.Image | None:
+    """Accetta sia UploadedFile di Streamlit sia bytes."""
     if source is None:
         return None
     try:
@@ -1038,7 +838,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
     img = Image.new("RGBA", (W, H), cfg["bg_color"])
 
     # 1. IMMAGINE DI SFONDO
-    bg = open_uploaded_image(cfg["bg_image"], max_side=1800)
+    bg = open_uploaded_image(cfg["bg_image"], max_side=1600)
     if bg is not None:
         if cfg["bg_grayscale"]:
             gray = ImageOps.grayscale(bg)
@@ -1074,7 +874,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
     # Pre-carica logo e misure footer per coordinare spazi e margini
     logo_img = None
     logo_h_scaled = int(cfg["logo_height"] * scale)
-    raw_logo = open_uploaded_image(cfg["logo_file"], max_side=800)
+    raw_logo = open_uploaded_image(cfg["logo_file"], max_side=700)
     if raw_logo is not None:
         target_w = int(raw_logo.width * (logo_h_scaled / raw_logo.height))
         logo_img = raw_logo.resize((target_w, logo_h_scaled), Image.Resampling.LANCZOS)
@@ -1095,7 +895,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
     # 2. FOTO SOGGETTO / RITRATTI (FINO A 3) - MODALITÀ COLLAGE A TUTTA LARGHEZZA (COLONNE O RIGHE ORIZZONTALI)
     subjects = []
     for f in (cfg.get("subject_files") or [])[:3]:
-        opened = open_uploaded_image(f, max_side=1400)
+        opened = open_uploaded_image(f, max_side=1200)
         if opened is not None:
             subjects.append(opened)
 
@@ -1600,34 +1400,14 @@ def sync_global_crop_y():
 def render_media_and_colors(t_media, t_colori):
     with t_media:
         st.markdown("**1. Immagine di sfondo / Ritaglio articolo**")
-        bg_token, mob_bg = client_resized_uploader(
-            label="Caricamento rapido da Smartphone / Tablet",
-            button_text="Scegli Sfondo o Ritaglio (Auto-ridimensionato)",
-            max_side=1280,
-            max_files=1,
-            quality=0.84,
-            output_format="image/jpeg",
-            key="mob_bg_up",
-        )
-        if mob_bg and bg_token != st.session_state.get("mobile_bg_token"):
-            st.session_state["mobile_bg_token"] = bg_token
-            st.session_state["mobile_bg_bytes"] = mob_bg[0]
-
-        if st.session_state.get("mobile_bg_bytes") is not None:
-            if st.button("Rimuovi sfondo caricato", width="stretch", key="rm_mob_bg"):
-                st.session_state["mobile_bg_bytes"] = None
-                st.rerun()
-
-        bg_file_pc = st.file_uploader("Caricamento diretto (alternativo / PC)", key="bg_up")
-
-        bg_image = (
-            st.session_state.get("mobile_bg_bytes")
-            if st.session_state.get("mobile_bg_bytes") is not None
-            else bg_file_pc
+        bg_image = st.file_uploader(
+            "Scegli immagine di sfondo o ritaglio",
+            type=["png", "jpg", "jpeg", "webp", "heic", "heif"],
+            key="bg_up",
         )
 
         if bg_image is not None:
-            if open_uploaded_image(bg_image, max_side=1800) is None:
+            if open_uploaded_image(bg_image, max_side=1600) is None:
                 st.error("Formato immagine non supportato. Usa JPG, PNG o WEBP.")
             m1, m2, m3 = st.columns(3)
             overlay_opacity = m1.slider("Oscuramento", 0.0, 0.95, key="bg_overlay_opacity")
@@ -1652,38 +1432,11 @@ def render_media_and_colors(t_media, t_colori):
 
         st.divider()
         st.markdown("**2. Foto Soggetto / Ritratti / Collage (fino a 3)**")
-        subj_token, mob_subjs = client_resized_uploader(
-            label="Caricamento rapido da Smartphone / Tablet (1–3 foto)",
-            button_text="Scegli da 1 a 3 Foto (Auto-ridimensionate)",
-            max_side=960,
-            max_files=3,
-            quality=0.80,
-            output_format="image/jpeg",
-            key="mob_subj_up",
-        )
-        if mob_subjs and subj_token != st.session_state.get("mobile_subj_token"):
-            st.session_state["mobile_subj_token"] = subj_token
-            st.session_state["mobile_subj_bytes"] = mob_subjs
-
-        if st.session_state.get("mobile_subj_bytes"):
-            if st.button(
-                f"Rimuovi le {len(st.session_state['mobile_subj_bytes'])} foto caricate",
-                width="stretch",
-                key="rm_mob_subj",
-            ):
-                st.session_state["mobile_subj_bytes"] = []
-                st.rerun()
-
-        subj_files_pc = st.file_uploader(
-            "Caricamento diretto da galleria o PC (seleziona 1–3 foto)",
+        subject_files = st.file_uploader(
+            "Scegli da 1 a 3 foto dalla galleria o PC",
+            type=["png", "jpg", "jpeg", "webp", "heic", "heif"],
             accept_multiple_files=True,
             key="subj_up",
-        )
-
-        subject_files = (
-            st.session_state.get("mobile_subj_bytes")
-            if st.session_state.get("mobile_subj_bytes")
-            else subj_files_pc
         )
 
         if subject_files:
@@ -1691,7 +1444,7 @@ def render_media_and_colors(t_media, t_colori):
                 st.warning("Verranno utilizzate le prime 3 foto caricate.")
                 subject_files = subject_files[:3]
             for f in subject_files:
-                if open_uploaded_image(f, max_side=1400) is None:
+                if open_uploaded_image(f, max_side=1200) is None:
                     st.error("Una delle immagini selezionate non è leggibile. Usa JPG, PNG o WEBP.")
 
             ly1, ly2 = st.columns(2)
@@ -1810,33 +1563,14 @@ def render_media_and_colors(t_media, t_colori):
 
         st.divider()
         st.markdown("**3. Logo / Marchio**")
-        logo_token, mob_logo = client_resized_uploader(
-            label="Caricamento rapido da Smartphone / Tablet (mantiene trasparenza)",
-            button_text="Scegli Logo (Auto-ridimensionato)",
-            max_side=640,
-            max_files=1,
-            output_format="image/png",
-            key="mob_logo_up",
-        )
-        if mob_logo and logo_token != st.session_state.get("mobile_logo_token"):
-            st.session_state["mobile_logo_token"] = logo_token
-            st.session_state["mobile_logo_bytes"] = mob_logo[0]
-
-        if st.session_state.get("mobile_logo_bytes") is not None:
-            if st.button("Rimuovi logo caricato", width="stretch", key="rm_mob_logo"):
-                st.session_state["mobile_logo_bytes"] = None
-                st.rerun()
-
-        logo_file_pc = st.file_uploader("Caricamento diretto Logo (PNG trasparente)", key="logo_up")
-
-        logo_file = (
-            st.session_state.get("mobile_logo_bytes")
-            if st.session_state.get("mobile_logo_bytes") is not None
-            else logo_file_pc
+        logo_file = st.file_uploader(
+            "Scegli Logo (PNG trasparente)",
+            type=["png", "webp", "jpg", "jpeg"],
+            key="logo_up",
         )
 
         if logo_file is not None:
-            if open_uploaded_image(logo_file, max_side=800) is None:
+            if open_uploaded_image(logo_file, max_side=700) is None:
                 st.error("Formato logo non supportato. Usa PNG o WEBP.")
             lg1, lg2 = st.columns(2)
             logo_height = lg1.slider("Altezza Logo (px)", 40, 450, key="logo_height")
