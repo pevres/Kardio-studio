@@ -3,10 +3,11 @@ import io
 import json
 import os
 import re
+import time
 import urllib.request
 import zipfile
 import streamlit as st
-from PIL import Image, ImageDraw, ImageFont, ImageEnhance, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageEnhance, ImageOps
 
 try:
     import pillow_heif
@@ -48,10 +49,11 @@ def check_password() -> bool:
         submitted = st.form_submit_button("Entra in Kardio", type="primary", width="stretch")
 
         if submitted:
-            if hmac.compare_digest(pwd_input, str(correct_password)):
+            if hmac.compare_digest(pwd_input.encode("utf-8"), str(correct_password).encode("utf-8")):
                 st.session_state["authenticated"] = True
                 st.rerun()
             else:
+                time.sleep(1.5)  # rallenta i tentativi ripetuti
                 st.error("Password non corretta.")
 
     st.markdown("</div>", unsafe_allow_html=True)
@@ -268,10 +270,9 @@ def reset_to_defaults():
         st.session_state[k] = v
 
 
-# Ripristina eventuali chiavi di widget condizionali rimosse da Streamlit quando erano nascoste
+# Riassegnare ogni chiave evita che Streamlit cancelli i valori dei widget nascosti
 for _k, _v in DEFAULT_STATE.items():
-    if _k not in st.session_state:
-        st.session_state[_k] = _v
+    st.session_state[_k] = st.session_state.get(_k, _v)
 
 if st.session_state.get("subject_layout") in LEGACY_LAYOUT_MAP:
     st.session_state["subject_layout"] = LEGACY_LAYOUT_MAP[st.session_state["subject_layout"]]
@@ -279,6 +280,12 @@ if st.session_state.get("subject_layout") in LEGACY_LAYOUT_MAP:
 
 def apply_quick_layout_preset(preset_name: str):
     """Applica con un clic uno dei 3 layout preimpostati (eseguita tramite on_click)."""
+    # Riparte dai valori di stile predefiniti, senza toccare testi, logo e opzioni di vista
+    keep = {"kicker", "big_number", "headline", "subtext", "author", "logo_height", "logo_position", "mobile_preview_top"}
+    for k, v in DEFAULT_STATE.items():
+        if k not in keep:
+            st.session_state[k] = v
+
     if preset_name == "Editoriale Classico":
         st.session_state["template"] = "Dichiarazione / Citazione"
         st.session_state["bar_width"] = 22
@@ -303,9 +310,10 @@ def apply_quick_layout_preset(preset_name: str):
 
     elif preset_name == "Rassegna Stampa / Collage":
         st.session_state["template"] = "Notizia / Flash"
-        st.session_state["kicker"] = ""
-        st.session_state["subtext"] = ""
-        st.session_state["author"] = ""
+        # Svuota solo i testi di esempio: quelli scritti dall'utente restano
+        for k in ("kicker", "subtext", "author"):
+            if st.session_state.get(k) == DEFAULT_STATE[k]:
+                st.session_state[k] = ""
         st.session_state["bar_width"] = 0
         st.session_state["padding"] = 55
         st.session_state["headline_banner"] = True
@@ -352,15 +360,89 @@ def apply_quick_layout_preset(preset_name: str):
         st.session_state["text_shadow"] = True
 
 
+KIT_RANGES = {
+    "headline_banner_pad_x": (8, 90),
+    "headline_banner_pad_y": (4, 60),
+    "size_headline": (28, 130),
+    "size_subtext": (18, 70),
+    "size_kicker": (14, 55),
+    "size_number": (60, 240),
+    "size_author": (16, 55),
+    "padding": (0, 180),
+    "line_spacing": (1.0, 1.6),
+    "bar_width": (0, 60),
+    "horizontal_offset": (-350, 350),
+    "vertical_offset": (-650, 650),
+    "logo_height": (40, 450),
+    "subject_size": (100, 1080),
+    "subject_gap": (0, 90),
+    "subject_border": (0, 18),
+    "subject_zoom": (1.0, 2.5),
+    "subject_crop_x": (0.0, 1.0),
+    "subject_crop_y": (0.0, 1.0),
+    "subject_arc_depth": (20, 220),
+    "s1_dx": (-400, 400),
+    "s1_dy": (-400, 400),
+    "s1_cy": (0.0, 1.0),
+    "s2_dx": (-400, 400),
+    "s2_dy": (-400, 400),
+    "s2_cy": (0.0, 1.0),
+    "s3_dx": (-400, 400),
+    "s3_dy": (-400, 400),
+    "s3_cy": (0.0, 1.0),
+    "footer_line_width_pct": (10, 100),
+    "footer_line_thickness": (1, 20),
+    "bg_overlay_opacity": (0.0, 0.95),
+    "bg_offset_y": (0.0, 1.0),
+}
+
+KIT_CHOICES = {
+    "template": ["Dichiarazione / Citazione", "Dato & Numeri", "Notizia / Flash"],
+    "horizontal_align": ["Sinistra", "Centrato", "Destra"],
+    "vertical_align": ["Centrato", "In alto", "In basso"],
+    "logo_position": ["In basso a destra", "In basso a sinistra", "In alto a sinistra", "In alto a destra"],
+    "subject_shape": ["Cerchio", "Quadrato", "Originale"],
+    "subject_layout": LAYOUT_OPTIONS,
+    "subject_position": ["Sopra i testi", "Sotto i testi"],
+}
+
+
+def validate_kit_value(key: str, value):
+    """Restituisce il valore nel tipo e nell'intervallo corretti, oppure solleva ValueError."""
+    default = DEFAULT_STATE[key]
+    if key in KIT_CHOICES:
+        valid = value in KIT_CHOICES[key]
+    elif isinstance(default, bool):
+        valid = isinstance(value, bool)
+    elif key in KIT_RANGES:
+        valid = isinstance(value, (int, float)) and not isinstance(value, bool) and value == value
+        if valid:
+            low, high = KIT_RANGES[key]
+            return type(default)(min(high, max(low, value)))
+    elif default.startswith("#"):
+        valid = isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value) is not None
+    else:
+        valid = isinstance(value, str)
+    if not valid:
+        raise ValueError(f"valore non valido per '{key}'")
+    return value
+
+
 def apply_brand_kit(data: dict):
+    if not isinstance(data, dict):
+        raise ValueError("il Brand Kit deve essere un oggetto JSON")
     data = dict(data)
     if "subject_circle" in data and "subject_shape" not in data:
         data["subject_shape"] = "Cerchio" if data["subject_circle"] else "Originale"
-    if data.get("subject_layout") in LEGACY_LAYOUT_MAP:
-        data["subject_layout"] = LEGACY_LAYOUT_MAP[data["subject_layout"]]
-    for key in DEFAULT_STATE:
-        if key in data:
-            st.session_state[key] = data[key]
+    if isinstance(data.get("subject_layout"), str):
+        data["subject_layout"] = LEGACY_LAYOUT_MAP.get(data["subject_layout"], data["subject_layout"])
+    # Valida tutto prima di applicare: un kit errato non lascia modifiche a metà
+    clean = {k: validate_kit_value(k, data[k]) for k in DEFAULT_STATE if k in data}
+    if "subject_crop_y" in clean:
+        for k in ("s1_cy", "s2_cy", "s3_cy"):
+            clean.setdefault(k, clean["subject_crop_y"])
+    for k, v in clean.items():
+        st.session_state[k] = v
 
 
 def handle_restore_kit():
@@ -447,7 +529,7 @@ def export_brand_kit_json() -> str:
 # ==========================================
 # GESTIONE FONT TRUETYPE
 # ==========================================
-@st.cache_resource
+@st.cache_resource(ttl=600, show_spinner=False)
 def ensure_fonts():
     os.makedirs("fonts", exist_ok=True)
     font_files = {
@@ -464,9 +546,13 @@ def ensure_fonts():
     for style, (local_path, url) in font_files.items():
         if not os.path.exists(local_path) or os.path.getsize(local_path) < 10000:
             try:
-                urllib.request.urlretrieve(url, local_path)
-            except Exception:
-                pass
+                with urllib.request.urlopen(url, timeout=10) as response:
+                    payload = response.read()
+                with open(local_path + ".tmp", "wb") as handle:
+                    handle.write(payload)
+                os.replace(local_path + ".tmp", local_path)
+            except Exception as e:
+                print(f"Font non scaricato ({local_path}): {e}")
         paths[style] = local_path
     return paths
 
@@ -633,12 +719,39 @@ def _tokenize_highlighted_words(text: str) -> list[list[tuple[str, bool]]]:
                 if current_word:
                     words.append(current_word)
                     current_word = []
+                words.extend([None] * ch.count("\n"))  # None = a capo voluto
             else:
                 current_word.append((ch, is_hl))
 
     if current_word:
         words.append(current_word)
     return words
+
+
+def wrap_highlighted_words(
+    draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont, max_width: int
+) -> list[tuple[list, int]]:
+    """Divide il testo in righe (parole, larghezza), rispettando gli a capo."""
+    space_w = draw.textbbox((0, 0), " ", font=font)[2]
+    lines = []
+    current_line = []
+    current_w = 0
+    for word_segs in _tokenize_highlighted_words((text or "").strip()):
+        if word_segs is None:
+            lines.append((current_line, current_w))
+            current_line, current_w = [], 0
+            continue
+        clean_w = "".join(t for t, _ in word_segs)
+        w_width = draw.textbbox((0, 0), clean_w, font=font)[2]
+        if current_line and (current_w + space_w + w_width > max_width):
+            lines.append((current_line, current_w))
+            current_line, current_w = [word_segs], w_width
+        else:
+            current_w += (space_w if current_line else 0) + w_width
+            current_line.append(word_segs)
+    if current_line:
+        lines.append((current_line, current_w))
+    return lines
 
 
 def measure_highlighted_text_metrics(
@@ -651,29 +764,11 @@ def measure_highlighted_text_metrics(
     """Restituisce (altezza_totale, larghezza_massima_riga)."""
     if not text:
         return 0, 0
-    words = _tokenize_highlighted_words(text)
-    lines_w = []
-    current_line = []
-    current_w = 0
-    space_w = draw.textbbox((0, 0), " ", font=font)[2]
-
-    for word_segs in words:
-        clean_w = "".join(t for t, _ in word_segs)
-        w_width = draw.textbbox((0, 0), clean_w, font=font)[2]
-        if current_line and (current_w + space_w + w_width > max_width):
-            lines_w.append(current_w)
-            current_line = [word_segs]
-            current_w = w_width
-        else:
-            current_line.append(word_segs)
-            current_w += (space_w if len(current_line) > 1 else 0) + w_width
-    if current_line:
-        lines_w.append(current_w)
-
+    lines = wrap_highlighted_words(draw, text, font, max_width)
     bbox = draw.textbbox((0, 0), "Ag", font=font)
     line_h = int((bbox[3] - bbox[1]) * line_spacing)
-    max_line_w = max(lines_w) if lines_w else 0
-    return len(lines_w) * line_h, max_line_w
+    max_line_w = max((w for _, w in lines), default=0)
+    return len(lines) * line_h, max_line_w
 
 
 def measure_highlighted_text_height(
@@ -702,24 +797,8 @@ def draw_highlighted_text(
     shadow_offset: int = 3,
     force_single_color: bool = False,
 ) -> int:
-    words = _tokenize_highlighted_words(text)
-    lines = []
-    current_line = []
-    current_w = 0
+    lines = wrap_highlighted_words(draw, text, font, max_width)
     space_w = draw.textbbox((0, 0), " ", font=font)[2]
-
-    for word_segs in words:
-        clean_w = "".join(t for t, _ in word_segs)
-        w_width = draw.textbbox((0, 0), clean_w, font=font)[2]
-        if current_line and (current_w + space_w + w_width > max_width):
-            lines.append((current_line, current_w))
-            current_line = [word_segs]
-            current_w = w_width
-        else:
-            current_line.append(word_segs)
-            current_w += (space_w if len(current_line) > 1 else 0) + w_width
-    if current_line:
-        lines.append((current_line, current_w))
 
     bbox = draw.textbbox((0, 0), "Ag", font=font)
     line_h = int((bbox[3] - bbox[1]) * line_spacing)
@@ -886,7 +965,7 @@ def draw_subjects_group(
                     (fx - border, fy - border, fx + iw + border, fy + ih + border),
                     fill=accent_color,
                 )
-            img.paste(s_img, (fx, fy), mask)
+            img.paste(s_img, (fx, fy), ImageChops.multiply(mask, s_img.getchannel("A")))
         else:
             if border > 0:
                 draw.rectangle(
@@ -1313,8 +1392,9 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
                 bx1 = max(0, tx_start - b_pad_x)
                 bx2 = min(W, tx_start + head_max_line_w + b_pad_x)
 
-            by1 = max(0, y - b_pad_y)
-            by2 = min(H, y + visual_text_h + b_pad_y)
+            text_top = y + bbox_ag[1]  # le lettere iniziano più in basso di y
+            by1 = max(0, text_top - b_pad_y)
+            by2 = min(H, text_top + visual_text_h + b_pad_y)
             draw.rectangle([bx1, by1, bx2, by2], fill=banner_bg_col)
 
         y = draw_highlighted_text(
@@ -1434,7 +1514,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
     return img.convert("RGB")
 
 
-def build_multi_format_zip(cfg: dict) -> bytes:
+def build_multi_format_zip(cfg: dict, kit_json: str) -> bytes:
     formats = [
         ("01_kardio_post_1080x1080.png", 1080, 1080),
         ("02_kardio_portrait_1080x1350.png", 1080, 1350),
@@ -1447,27 +1527,39 @@ def build_multi_format_zip(cfg: dict) -> bytes:
             img_buf = io.BytesIO()
             rendered.save(img_buf, format="PNG")
             zf.writestr(filename, img_buf.getvalue())
-        zf.writestr("kardio_brand_kit.json", export_brand_kit_json())
+        zf.writestr("kardio_brand_kit.json", kit_json)
     return zip_buffer.getvalue()
+
+
+ABBREVIATIONS = r"\b(dott|dr|ing|arch|avv|geom|rag|prof|sig|on|sen|ass|art|n|pag|ecc)\."
+NUMBER_WITH_UNIT = (
+    r"(?<![\w.,])[+-]?\d+(?:\.\d{3})*(?:,\d+)?\s*"
+    r"(?:%|€|euro\b|(?:mila|milion[ei]|miliard[oi]|mln|mld)\b(?:\s+(?:di\s+)?euro\b)?)"
+)
+
+
+def split_sentences(text: str) -> list[str]:
+    """Divide in frasi senza spezzare le abbreviazioni comuni (dott., n., art. ...)."""
+    protected = re.sub(ABBREVIATIONS, lambda m: m.group(1) + "\x00", text, flags=re.IGNORECASE)
+    parts = re.split(r"(?<=[.!?])\s+", protected)
+    return [p.replace("\x00", ".").strip() for p in parts if p.strip()]
 
 
 def handle_auto_extract_press_release():
     raw_text = st.session_state.get("raw_press_input", "").strip()
     if not raw_text:
         return
-    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", raw_text) if s.strip()]
+    sentences = split_sentences(raw_text)
     if not sentences:
         return
-    first = sentences[0]
-    rest = " ".join(sentences[1:3]) if len(sentences) > 1 else ""
 
-    num_match = re.search(r"([+-]?\d+(?:[.,]\d+)?\s*(?:%|Mln|Mld|mila|€|euro)?)", raw_text, re.IGNORECASE)
-    if num_match and any(ch.isdigit() for ch in num_match.group(1)):
-        st.session_state["big_number"] = num_match.group(1).strip()
+    num_match = re.search(NUMBER_WITH_UNIT, raw_text, re.IGNORECASE)
+    if num_match:
+        st.session_state["big_number"] = num_match.group(0).strip()
 
-    st.session_state["headline"] = first
-    if rest:
-        st.session_state["subtext"] = rest
+    st.session_state["headline"] = sentences[0]
+    if len(sentences) > 1:
+        st.session_state["subtext"] = " ".join(sentences[1:3])
 
 
 def sync_global_crop_y():
@@ -1779,9 +1871,18 @@ def render_preview_panel(config: dict):
         width="stretch",
     )
 
+    # Lo ZIP viene generato solo al clic, in un thread separato:
+    # si preparano qui il JSON e i byte delle immagini
+    kit_json = export_brand_kit_json()
+    zip_config = dict(config)
+    for k in ("bg_image", "logo_file"):
+        if zip_config[k] is not None:
+            zip_config[k] = zip_config[k].getvalue()
+    zip_config["subject_files"] = [f.getvalue() for f in (config["subject_files"] or [])]
+
     dl2.download_button(
         label="Pacchetto 3 Formati + JSON",
-        data=build_multi_format_zip(config),
+        data=lambda: build_multi_format_zip(zip_config, kit_json),
         file_name="kardio_pack_social.zip",
         mime="application/zip",
         width="stretch",
