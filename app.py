@@ -243,6 +243,7 @@ DEFAULT_STATE = {
     "subject_arc_depth": 70,
     "subject_position": "Sopra i testi",
     "collage_reserve_footer": True,
+    "footer_band_height": 200,
     "s1_dx": 0,
     "s1_dy": 0,
     "s1_cy": 0.35,
@@ -381,6 +382,7 @@ KIT_RANGES = {
     "subject_crop_x": (0.0, 1.0),
     "subject_crop_y": (0.0, 1.0),
     "subject_arc_depth": (20, 220),
+    "footer_band_height": (0, 500),
     "s1_dx": (-400, 400),
     "s1_dy": (-400, 400),
     "s1_cy": (0.0, 1.0),
@@ -512,6 +514,7 @@ def export_brand_kit_json() -> str:
         "subject_arc_depth",
         "subject_position",
         "collage_reserve_footer",
+        "footer_band_height",
         "bg_color",
         "accent_color",
         "text_color",
@@ -1084,7 +1087,11 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
 
     # Riserva fascia dedicata per il footer quando il collage è in basso
     reserve_footer = cfg.get("collage_reserve_footer", True) and has_footer_content and ("basso" in subj_layout)
-    footer_reserved_h = (H - footer_y + int(12 * scale)) if reserve_footer else 0
+    footer_reserved_h = 0
+    if reserve_footer:
+        # Fascia di altezza fissa (uguale in tutti i formati): il footer è centrato al suo interno
+        footer_reserved_h = int(cfg.get("footer_band_height", 200) * scale)
+        footer_y = H - footer_reserved_h + max(0, (footer_reserved_h - footer_block_h) // 2)
 
     collage_y = None
     collage_bottom_bound = None
@@ -1652,6 +1659,10 @@ def render_media_and_colors(t_media, t_colori):
                     "Riserva fascia footer sotto al collage",
                     key="collage_reserve_footer",
                 )
+                opt2.slider(
+                    "Altezza fascia footer (px)", 0, 500, step=5, key="footer_band_height",
+                    help="Uguale in tutti i formati. Con 0 il collage arriva fino al bordo inferiore.",
+                )
                 subject_arc_depth = st.session_state.get("subject_arc_depth", DEFAULT_STATE["subject_arc_depth"])
             elif not is_collage_mode and (
                 len(subject_files) == 1 or subject_layout == "Ritratti / Cerchi in colonna"
@@ -2149,6 +2160,7 @@ config = {
     "subject_arc_depth": subject_arc_depth,
     "subject_position": subject_position,
     "collage_reserve_footer": collage_reserve_footer,
+    "footer_band_height": st.session_state.get("footer_band_height", DEFAULT_STATE["footer_band_height"]),
     "s1_dx": st.session_state.get("s1_dx", DEFAULT_STATE["s1_dx"]),
     "s1_dy": st.session_state.get("s1_dy", DEFAULT_STATE["s1_dy"]),
     "s1_cy": st.session_state.get("s1_cy", DEFAULT_STATE["s1_cy"]),
