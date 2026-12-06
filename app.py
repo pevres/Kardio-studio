@@ -1086,7 +1086,8 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
     is_full_bleed_collage = is_full_bleed_cols or is_full_bleed_rows
 
     # Riserva fascia dedicata per il footer quando il collage è in basso
-    reserve_footer = cfg.get("collage_reserve_footer", True) and has_footer_content and ("basso" in subj_layout)
+    # La fascia dipende solo dalla casella e dal cursore, non da cosa c'è nel footer
+    reserve_footer = bool(cfg.get("collage_reserve_footer", True)) and ("basso" in subj_layout)
     footer_reserved_h = 0
     if reserve_footer:
         # Fascia di altezza fissa (uguale in tutti i formati): il footer è centrato al suo interno
