@@ -244,6 +244,7 @@ DEFAULT_STATE = {
     "subject_position": "Sopra i testi",
     "collage_reserve_footer": True,
     "footer_band_height": 200,
+    "bg_fill_above": True,
     "s1_dx": 0,
     "s1_dy": 0,
     "s1_cy": 0.35,
@@ -515,6 +516,7 @@ def export_brand_kit_json() -> str:
         "subject_position",
         "collage_reserve_footer",
         "footer_band_height",
+        "bg_fill_above",
         "bg_color",
         "accent_color",
         "text_color",
@@ -978,6 +980,22 @@ def draw_subjects_group(
             img.paste(s_img, (fx, fy), s_img)
 
 
+COLLAGE_LAYOUTS = (
+    "Collage a tutta larghezza (basso)",
+    "Collage a tutta larghezza (alto)",
+    "Righe orizzontali a tutta larghezza (basso)",
+    "Righe orizzontali a tutta larghezza (alto)",
+)
+
+
+def compute_collage_block_h(cfg: dict, subj_layout: str, H: int, footer_reserved_h: int) -> int:
+    """Altezza del blocco collage: unica regola usata sia per lo sfondo sia per il disegno."""
+    raw = int(cfg["subject_size"] * (H / 1080.0))
+    min_h = 120 if subj_layout.startswith("Righe") else 80
+    max_avail = max(min_h, H - footer_reserved_h)
+    return max(min_h, min(max_avail, raw))
+
+
 def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> Image.Image:
     W = override_w if override_w else cfg["width"]
     H = override_h if override_h else cfg["height"]
@@ -992,6 +1010,20 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
     img = Image.new("RGBA", (W, H), cfg["bg_color"])
 
     # 1. IMMAGINE DI SFONDO
+    # Se sotto c'è un collage in basso, calcola l'altezza dell'area visibile sopra di esso
+    fill_region_h = None
+    pre_layout = cfg.get("subject_layout", "")
+    if (
+        cfg.get("bg_fit_width", False)
+        and cfg.get("bg_fill_above", True)
+        and (cfg.get("subject_files") or [])
+        and pre_layout in COLLAGE_LAYOUTS
+        and "basso" in pre_layout
+    ):
+        band_pre = int(cfg.get("footer_band_height", 200) * scale) if cfg.get("collage_reserve_footer", True) else 0
+        block_pre = compute_collage_block_h(cfg, pre_layout, H, band_pre)
+        fill_region_h = max(1, H - band_pre - block_pre)
+
     bg = open_uploaded_image(cfg["bg_image"], max_side=1600)
     if bg is not None:
         if cfg["bg_grayscale"]:
@@ -1000,7 +1032,14 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
         if cfg["bg_contrast"] != 1.0:
             bg = ImageEnhance.Contrast(bg).enhance(cfg["bg_contrast"])
 
-        if cfg.get("bg_fit_width", False):
+        if cfg.get("bg_fit_width", False) and fill_region_h is not None:
+            # La foto riempie tutta l'area sopra il collage: nessuna fascia nera in mezzo
+            covered = fit_cover(
+                bg, W, fill_region_h, cfg["bg_offset_x"], cfg["bg_offset_y"], cfg.get("bg_zoom", 1.0)
+            )
+            bg = Image.new("RGBA", (W, H), cfg["bg_color"])
+            bg.paste(covered, (0, 0), covered)
+        elif cfg.get("bg_fit_width", False):
             bg = fit_width_canvas(
                 bg,
                 W,
@@ -1100,9 +1139,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
     if subjects and is_full_bleed_cols:
         count = len(subjects)
         collage_gap = max(0, int(cfg.get("subject_gap", 6) * scale))
-        raw_collage_h = int(cfg["subject_size"] * height_scale)
-        max_avail_h = max(80, H - footer_reserved_h)
-        collage_h = max(80, min(max_avail_h, raw_collage_h))
+        collage_h = compute_collage_block_h(cfg, subj_layout, H, footer_reserved_h)
         total_gaps = collage_gap * (count - 1)
         tile_w = max(40, (W - total_gaps) // count)
         collage_y = (H - footer_reserved_h - collage_h) if "basso" in subj_layout else 0
@@ -1135,9 +1172,7 @@ def generate_card(cfg: dict, override_w: int = None, override_h: int = None) -> 
     elif subjects and is_full_bleed_rows:
         count = len(subjects)
         collage_gap = max(0, int(cfg.get("subject_gap", 6) * scale))
-        raw_block_h = int(cfg["subject_size"] * height_scale)
-        max_avail_h = max(120, H - footer_reserved_h)
-        total_block_h = max(120, min(max_avail_h, raw_block_h))
+        total_block_h = compute_collage_block_h(cfg, subj_layout, H, footer_reserved_h)
         total_gaps = collage_gap * (count - 1)
         row_h = max(40, (total_block_h - total_gaps) // count)
         collage_y = (H - footer_reserved_h - total_block_h) if "basso" in subj_layout else 0
@@ -1600,6 +1635,11 @@ def render_media_and_colors(t_media, t_colori):
             bg_fit_width = st.checkbox(
                 "Adatta alla larghezza senza tagliare i bordi (ideale per ritagli di giornale)",
                 key="bg_fit_width",
+            )
+            st.checkbox(
+                "Con collage in basso: riempi l'area sopra il collage (niente fascia nera in mezzo)",
+                key="bg_fill_above",
+                disabled=not bg_fit_width,
             )
 
             p1, p2, p3 = st.columns(3)
@@ -2162,6 +2202,7 @@ config = {
     "subject_position": subject_position,
     "collage_reserve_footer": collage_reserve_footer,
     "footer_band_height": st.session_state.get("footer_band_height", DEFAULT_STATE["footer_band_height"]),
+    "bg_fill_above": st.session_state.get("bg_fill_above", DEFAULT_STATE["bg_fill_above"]),
     "s1_dx": st.session_state.get("s1_dx", DEFAULT_STATE["s1_dx"]),
     "s1_dy": st.session_state.get("s1_dy", DEFAULT_STATE["s1_dy"]),
     "s1_cy": st.session_state.get("s1_cy", DEFAULT_STATE["s1_cy"]),
