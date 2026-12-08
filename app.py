@@ -1,3 +1,6 @@
+import datetime
+import glob
+import hashlib
 import hmac
 import io
 import json
@@ -264,12 +267,19 @@ DEFAULT_STATE = {
     "bg_fit_width": False,
     "bg_offset_y": 0.50,
     "mobile_preview_top": False,
+    "bg_contrast": 1.1,
+    "bg_grayscale": False,
+    "bg_zoom": 1.0,
+    "bg_offset_x": 0.5,
+    "autosave_images": True,
 }
 
 
 def reset_to_defaults():
+    safe_snapshot("Prima di: Ripristina testi e colori di esempio")
     for k, v in DEFAULT_STATE.items():
-        st.session_state[k] = v
+        if k != "autosave_images":
+            st.session_state[k] = v
 
 
 # Riassegnare ogni chiave evita che Streamlit cancelli i valori dei widget nascosti
@@ -282,8 +292,9 @@ if st.session_state.get("subject_layout") in LEGACY_LAYOUT_MAP:
 
 def apply_quick_layout_preset(preset_name: str):
     """Applica con un clic uno dei 3 layout preimpostati (eseguita tramite on_click)."""
+    safe_snapshot(f"Prima di: stile {preset_name}")
     # Riparte dai valori di stile predefiniti, senza toccare testi, logo e opzioni di vista
-    keep = {"kicker", "big_number", "headline", "subtext", "author", "logo_height", "logo_position", "mobile_preview_top"}
+    keep = {"kicker", "big_number", "headline", "subtext", "author", "logo_height", "logo_position", "mobile_preview_top", "autosave_images"}
     for k, v in DEFAULT_STATE.items():
         if k not in keep:
             st.session_state[k] = v
@@ -384,6 +395,9 @@ KIT_RANGES = {
     "subject_crop_y": (0.0, 1.0),
     "subject_arc_depth": (20, 220),
     "footer_band_height": (0, 500),
+    "bg_contrast": (0.5, 2.0),
+    "bg_zoom": (1.0, 2.5),
+    "bg_offset_x": (0.0, 1.0),
     "s1_dx": (-400, 400),
     "s1_dy": (-400, 400),
     "s1_cy": (0.0, 1.0),
@@ -422,10 +436,12 @@ def validate_kit_value(key: str, value):
         if valid:
             low, high = KIT_RANGES[key]
             return type(default)(min(high, max(low, value)))
-    elif default.startswith("#"):
+    elif isinstance(default, str) and default.startswith("#"):
         valid = isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value) is not None
-    else:
+    elif isinstance(default, str):
         valid = isinstance(value, str)
+    else:
+        valid = False
     if not valid:
         raise ValueError(f"valore non valido per '{key}'")
     return value
@@ -455,6 +471,7 @@ def handle_restore_kit():
             uploaded_kit.seek(0)
             raw_bytes = uploaded_kit.read()
             kit_data = json.loads(raw_bytes.decode("utf-8-sig"))
+            safe_snapshot("Prima di: Ripristina da file")
             apply_brand_kit(kit_data)
             st.session_state["kit_status"] = ("success", "Brand Kit ripristinato dal file.")
         except Exception as e:
@@ -466,6 +483,7 @@ def handle_restore_kit_text():
     if raw_json:
         try:
             kit_data = json.loads(raw_json)
+            safe_snapshot("Prima di: Ripristina da testo")
             apply_brand_kit(kit_data)
             st.session_state["kit_status"] = ("success", "Brand Kit ripristinato dal testo JSON.")
         except Exception as e:
@@ -473,6 +491,7 @@ def handle_restore_kit_text():
 
 
 def handle_apply_palette(bg_p: str, acc_p: str, txt_p: str):
+    safe_snapshot("Prima di: Applica palette")
     st.session_state["bg_color"] = bg_p
     st.session_state["accent_color"] = acc_p
     st.session_state["text_color"] = txt_p
@@ -1595,6 +1614,7 @@ def handle_auto_extract_press_release():
     sentences = split_sentences(raw_text)
     if not sentences:
         return
+    safe_snapshot("Prima di: Applica testo importato")
 
     num_match = re.search(NUMBER_WITH_UNIT, raw_text, re.IGNORECASE)
     if num_match:
@@ -1613,24 +1633,312 @@ def sync_global_crop_y():
 
 
 # ==========================================
+# SALVATAGGIO AUTOMATICO E CRONOLOGIA
+# ==========================================
+AUTOSAVE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "autosave")
+HISTORY_DIR = os.path.join(AUTOSAVE_DIR, "history")
+HISTORY_MAX = 25
+BURST_GAP_S = 8  # pausa (secondi) che separa una serie di modifiche dalla successiva
+IMAGE_SLOTS = ("bg", "subj", "logo")
+
+
+class SavedUpload:
+    """Immagine ripristinata dal salvataggio automatico: si usa come un file caricato."""
+
+    def __init__(self, name: str, data: bytes):
+        self.name = name
+        self._data = data
+
+    def getvalue(self) -> bytes:
+        return self._data
+
+
+def _fmt_time(ts: float, with_date: bool = True) -> str:
+    try:
+        from zoneinfo import ZoneInfo
+
+        dt = datetime.datetime.fromtimestamp(ts, ZoneInfo("Europe/Rome"))
+    except Exception:
+        dt = datetime.datetime.fromtimestamp(ts)
+    return dt.strftime("%d/%m %H:%M:%S" if with_date else "%H:%M:%S")
+
+
+def _atomic_write(path: str, data: bytes):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as handle:
+        handle.write(data)
+    os.replace(tmp, path)
+
+
+def _images_sig(items) -> str:
+    h = hashlib.sha1()
+    for name, data in items:
+        h.update(name.encode("utf-8"))
+        h.update(b"\0")
+        h.update(hashlib.sha1(data).digest())
+    return h.hexdigest()
+
+
+def _settings_sig(settings: dict) -> str:
+    return hashlib.sha1(json.dumps(settings, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def current_settings() -> dict:
+    return {k: st.session_state.get(k, v) for k, v in DEFAULT_STATE.items()}
+
+
+def apply_settings_lenient(data) -> None:
+    """Applica ciò che è valido e salta il resto: un salvataggio parziale non blocca il ripristino."""
+    if not isinstance(data, dict):
+        return
+    data = dict(data)
+    if isinstance(data.get("subject_layout"), str):
+        data["subject_layout"] = LEGACY_LAYOUT_MAP.get(data["subject_layout"], data["subject_layout"])
+    for key in DEFAULT_STATE:
+        if key in data:
+            try:
+                st.session_state[key] = validate_kit_value(key, data[key])
+            except Exception:
+                pass
+
+
+def safe_snapshot(label: str, settings: dict | None = None):
+    """Salva nella cronologia lo stato attuale (o quello indicato). Non deve mai bloccare l'app."""
+    try:
+        settings = settings if settings is not None else current_settings()
+        sig = _settings_sig(settings)
+        if st.session_state.get("_last_hist_sig") == sig:
+            return
+        ts = time.time()
+        payload = {"ts": ts, "label": label, "settings": settings}
+        _atomic_write(
+            os.path.join(HISTORY_DIR, f"{time.time_ns()}.json"),
+            json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        )
+        st.session_state["_last_hist_sig"] = sig
+        files = sorted(glob.glob(os.path.join(HISTORY_DIR, "*.json")))
+        for old in files[:-HISTORY_MAX]:
+            try:
+                os.remove(old)
+            except OSError:
+                pass
+    except Exception:
+        pass
+
+
+def list_history() -> list[tuple[str, str]]:
+    entries = []
+    for path in sorted(glob.glob(os.path.join(HISTORY_DIR, "*.json")), reverse=True):
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                payload = json.load(handle)
+            entries.append((path, f"{_fmt_time(float(payload['ts']))} — {payload.get('label', 'Modifica')}"))
+        except Exception:
+            continue
+    return entries
+
+
+def restore_history_entry():
+    path = st.session_state.get("history_choice")
+    if not path:
+        return
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            payload = json.load(handle)
+        safe_snapshot("Prima del ripristino dalla cronologia")
+        apply_settings_lenient(payload.get("settings", {}))
+        st.session_state["kit_status"] = ("success", "Versione ripristinata dalla cronologia.")
+    except Exception as e:
+        st.session_state["kit_status"] = ("error", f"Ripristino non riuscito: {e}")
+
+
+def _write_slot(slot: str, items):
+    os.makedirs(AUTOSAVE_DIR, exist_ok=True)
+    for old in glob.glob(os.path.join(AUTOSAVE_DIR, f"img_{slot}_*.bin")):
+        os.remove(old)
+    for i, (_, data) in enumerate(items):
+        _atomic_write(os.path.join(AUTOSAVE_DIR, f"img_{slot}_{i}.bin"), data)
+
+
+def autosave_write():
+    """Salva su disco lo stato attuale, ma solo se è cambiato rispetto all'ultimo salvataggio."""
+    try:
+        settings = current_settings()
+        save_images = bool(settings.get("autosave_images", True))
+        images = st.session_state.get("saved_imgs", {})
+        settings_sig = _settings_sig(settings)
+        slot_sigs = {s: (images[s]["sig"] if (save_images and s in images) else "") for s in IMAGE_SLOTS}
+        total_sig = settings_sig + "|" + "|".join(slot_sigs[s] for s in IMAGE_SLOTS)
+        if total_sig == st.session_state.get("_total_sig"):
+            return
+
+        now = time.time()
+        settings_changed = settings_sig != st.session_state.get("_settings_sig")
+        prev = st.session_state.get("_prev_settings")
+        # Cronologia: all'inizio di una nuova serie di modifiche si conserva lo stato precedente
+        if (
+            settings_changed
+            and prev is not None
+            and now - st.session_state.get("_last_change_ts", 0.0) > BURST_GAP_S
+        ):
+            safe_snapshot("Prima delle modifiche", prev)
+
+        written = st.session_state.get("_written_img_sigs", {})
+        for slot in IMAGE_SLOTS:
+            if written.get(slot, "") != slot_sigs[slot]:
+                _write_slot(slot, images[slot]["items"] if slot_sigs[slot] else [])
+                written[slot] = slot_sigs[slot]
+        st.session_state["_written_img_sigs"] = written
+
+        meta = {s: [n for n, _ in images[s]["items"]] for s in IMAGE_SLOTS if slot_sigs[s]}
+        payload = {"saved_at": now, "settings": settings, "images": meta}
+        _atomic_write(
+            os.path.join(AUTOSAVE_DIR, "current.json"),
+            json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        )
+        st.session_state["_total_sig"] = total_sig
+        st.session_state["_settings_sig"] = settings_sig
+        st.session_state["_prev_settings"] = settings
+        if settings_changed:
+            st.session_state["_last_change_ts"] = now
+        st.session_state["_autosave_status"] = (
+            f"Salvataggio automatico attivo · ultimo salvataggio alle {_fmt_time(now, False)}"
+        )
+    except Exception as e:
+        st.session_state["_autosave_status"] = f"Salvataggio automatico non riuscito: {e}"
+
+
+def autosave_restore_once():
+    """All'apertura di una nuova sessione ripristina l'ultimo salvataggio automatico."""
+    if st.session_state.get("_autosave_checked"):
+        return
+    st.session_state["_autosave_checked"] = True
+    path = os.path.join(AUTOSAVE_DIR, "current.json")
+    if not os.path.exists(path):
+        return
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            payload = json.load(handle)
+        apply_settings_lenient(payload.get("settings", {}))
+        images = {}
+        for slot, names in (payload.get("images") or {}).items():
+            if slot not in IMAGE_SLOTS:
+                continue
+            try:
+                items = []
+                for i, name in enumerate(names):
+                    with open(os.path.join(AUTOSAVE_DIR, f"img_{slot}_{i}.bin"), "rb") as handle:
+                        items.append((str(name), handle.read()))
+                if items:
+                    images[slot] = {"items": items, "sig": _images_sig(items)}
+            except OSError:
+                continue
+        st.session_state["saved_imgs"] = images
+        restored = current_settings()
+        st.session_state["_settings_sig"] = _settings_sig(restored)
+        st.session_state["_prev_settings"] = restored
+        st.session_state["_written_img_sigs"] = {s: images[s]["sig"] for s in images}
+        st.toast(f"Lavoro ripristinato dal salvataggio automatico del {_fmt_time(float(payload['saved_at']))}")
+    except Exception as e:
+        st.session_state["_autosave_status"] = f"Ripristino del salvataggio automatico non riuscito: {e}"
+        try:
+            os.replace(path, path + ".bad")  # conserva il file danneggiato invece di sovrascriverlo
+        except OSError:
+            pass
+
+
+def remove_saved_image(slot: str):
+    st.session_state.get("saved_imgs", {}).pop(slot, None)
+
+
+def resolve_upload(slot: str, uploaded):
+    """Sceglie tra il file caricato adesso e quello ripristinato dal salvataggio automatico."""
+    multi = slot == "subj"
+    imgs = st.session_state.setdefault("saved_imgs", {})
+    seen_key = f"_seen_{slot}"
+    if uploaded:
+        files = list(uploaded) if multi else [uploaded]
+        items = [(f.name, f.getvalue()) for f in files][: (3 if multi else 1)]
+        sig = _images_sig(items)
+        if imgs.get(slot, {}).get("sig") != sig:
+            imgs[slot] = {"items": items, "sig": sig}
+        st.session_state[seen_key] = True
+        return uploaded
+    if st.session_state.get(seen_key):
+        # L'utente ha tolto il file dal caricatore: si elimina anche la copia salvata
+        st.session_state[seen_key] = False
+        imgs.pop(slot, None)
+        return [] if multi else None
+    saved = imgs.get(slot)
+    if saved:
+        names = ", ".join(n for n, _ in saved["items"])
+        c1, c2 = st.columns([3, 1], vertical_alignment="center")
+        c1.caption(f"Ripristinata dal salvataggio automatico: {names}")
+        c2.button("Rimuovi", key=f"rm_saved_{slot}", on_click=remove_saved_image, args=(slot,))
+        objs = [SavedUpload(n, b) for n, b in saved["items"]]
+        return objs if multi else objs[0]
+    return [] if multi else None
+
+
+def render_autosave_panel():
+    with st.expander("Salvataggio automatico e cronologia"):
+        st.caption(st.session_state.get("_autosave_status", "Salvataggio automatico in attesa."))
+        st.caption(
+            "Testi, colori e impostazioni vengono salvati a ogni modifica: se la pagina si ricarica "
+            "o la connessione cade, li ritrovi alla riapertura. Se il servizio riavvia l'app il "
+            "salvataggio si azzera: per un backup duraturo scarica il progetto qui sotto."
+        )
+        st.checkbox(
+            "Salva automaticamente anche le immagini caricate",
+            key="autosave_images",
+            help="Le foto vengono conservate sul server dell'app. Disattiva per non salvarle.",
+        )
+        entries = list_history()
+        if entries:
+            labels = dict(entries)
+            st.selectbox(
+                "Versioni precedenti",
+                [p for p, _ in entries],
+                format_func=lambda p: labels.get(p, p),
+                key="history_choice",
+            )
+            st.button("Ripristina la versione scelta", width="stretch", on_click=restore_history_entry)
+        else:
+            st.caption("La cronologia delle versioni comparirà dopo le prime modifiche.")
+        st.download_button(
+            label="Scarica progetto (testi + impostazioni)",
+            data=json.dumps(current_settings(), indent=2, ensure_ascii=False),
+            file_name="kardio_progetto.json",
+            mime="application/json",
+            width="stretch",
+        )
+        st.caption("Per ricaricarlo usa «Carica file Brand Kit (.json)» qui sopra. Le foto non sono incluse.")
+
+
+autosave_restore_once()
+
+
+# ==========================================
 # FUNZIONI DI RENDERING UI MODULARI
 # ==========================================
 def render_media_and_colors(t_media, t_colori):
     with t_media:
         st.markdown("**1. Immagine di sfondo / Ritaglio articolo**")
-        bg_image = st.file_uploader(
+        bg_upload = st.file_uploader(
             "Scegli immagine di sfondo o ritaglio",
             type=["png", "jpg", "jpeg", "webp", "heic", "heif"],
             key="bg_up",
         )
+        bg_image = resolve_upload("bg", bg_upload)
 
         if bg_image is not None:
             if open_uploaded_image(bg_image, max_side=1600) is None:
                 st.error("Formato immagine non supportato. Usa JPG, PNG o WEBP.")
             m1, m2, m3 = st.columns(3)
             overlay_opacity = m1.slider("Oscuramento", 0.0, 0.95, key="bg_overlay_opacity")
-            bg_contrast = m2.slider("Contrasto", 0.5, 2.0, 1.1)
-            bg_grayscale = m3.checkbox("Bianco e Nero", value=False)
+            bg_contrast = m2.slider("Contrasto", 0.5, 2.0, key="bg_contrast")
+            bg_grayscale = m3.checkbox("Bianco e Nero", key="bg_grayscale")
 
             bg_fit_width = st.checkbox(
                 "Adatta alla larghezza senza tagliare i bordi (ideale per ritagli di giornale)",
@@ -1643,8 +1951,8 @@ def render_media_and_colors(t_media, t_colori):
             )
 
             p1, p2, p3 = st.columns(3)
-            bg_zoom = p1.slider("Zoom foto", 1.0, 2.5, 1.0, step=0.05)
-            bg_offset_x = p2.slider("Sposta Orizzontale", 0.0, 1.0, 0.5, disabled=bg_fit_width)
+            bg_zoom = p1.slider("Zoom foto", 1.0, 2.5, step=0.05, key="bg_zoom")
+            bg_offset_x = p2.slider("Sposta Orizzontale", 0.0, 1.0, key="bg_offset_x", disabled=bg_fit_width)
             bg_offset_y = p3.slider("Sposta Verticale", 0.0, 1.0, key="bg_offset_y")
         else:
             overlay_opacity = st.session_state.get("bg_overlay_opacity", DEFAULT_STATE["bg_overlay_opacity"])
@@ -1655,12 +1963,13 @@ def render_media_and_colors(t_media, t_colori):
 
         st.divider()
         st.markdown("**2. Foto Soggetto / Ritratti / Collage (fino a 3)**")
-        subject_files = st.file_uploader(
+        subject_upload = st.file_uploader(
             "Scegli da 1 a 3 foto dalla galleria o PC",
             type=["png", "jpg", "jpeg", "webp", "heic", "heif"],
             accept_multiple_files=True,
             key="subj_up",
         )
+        subject_files = resolve_upload("subj", subject_upload)
 
         if subject_files:
             if len(subject_files) > 3:
@@ -1790,11 +2099,12 @@ def render_media_and_colors(t_media, t_colori):
 
         st.divider()
         st.markdown("**3. Logo / Marchio**")
-        logo_file = st.file_uploader(
+        logo_upload = st.file_uploader(
             "Scegli Logo (PNG trasparente)",
             type=["png", "webp", "jpg", "jpeg"],
             key="logo_up",
         )
+        logo_file = resolve_upload("logo", logo_upload)
 
         if logo_file is not None:
             if open_uploaded_image(logo_file, max_side=700) is None:
@@ -1894,6 +2204,9 @@ def render_media_and_colors(t_media, t_colori):
             else:
                 st.error(msg)
 
+        st.divider()
+        render_autosave_panel()
+
     return (
         bg_image, overlay_opacity, bg_contrast, bg_grayscale, bg_fit_width, bg_zoom, bg_offset_x, bg_offset_y,
         subject_files, subject_size, subject_gap, subject_border, subject_zoom,
@@ -1908,6 +2221,9 @@ def render_media_and_colors(t_media, t_colori):
 def render_preview_panel(config: dict):
     width, height = config["width"], config["height"]
     st.subheader(f"Anteprima ({width} × {height} px)")
+    autosave_status = st.session_state.get("_autosave_status")
+    if autosave_status:
+        st.caption(autosave_status)
     card = generate_card(config)
     st.image(card, width="stretch")
 
@@ -2222,6 +2538,8 @@ config = {
     "footer_line_width_pct": footer_line_width_pct,
     "footer_line_thickness": footer_line_thickness,
 }
+
+autosave_write()
 
 with preview_container:
     render_preview_panel(config)
