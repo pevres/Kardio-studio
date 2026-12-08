@@ -497,7 +497,7 @@ def handle_apply_palette(bg_p: str, acc_p: str, txt_p: str):
     st.session_state["text_color"] = txt_p
 
 
-def export_brand_kit_json() -> str:
+def export_brand_kit_json(include_texts: bool = False) -> str:
     kit_keys = [
         "template",
         "author",
@@ -546,6 +546,8 @@ def export_brand_kit_json() -> str:
         "footer_line_width_pct",
         "footer_line_thickness",
     ]
+    if include_texts:
+        kit_keys = ["kicker", "big_number", "headline", "subtext"] + kit_keys
     payload = {k: st.session_state.get(k, DEFAULT_STATE[k]) for k in kit_keys}
     return json.dumps(payload, indent=2, ensure_ascii=False)
 
@@ -1887,7 +1889,7 @@ def render_autosave_panel():
         st.caption(
             "Testi, colori e impostazioni vengono salvati a ogni modifica: se la pagina si ricarica "
             "o la connessione cade, li ritrovi alla riapertura. Se il servizio riavvia l'app il "
-            "salvataggio si azzera: per un backup duraturo scarica il progetto qui sotto."
+            "salvataggio si azzera: per un backup duraturo scarica il Brand Kit qui sopra con «Includi anche i testi»."
         )
         st.checkbox(
             "Salva automaticamente anche le immagini caricate",
@@ -1906,14 +1908,6 @@ def render_autosave_panel():
             st.button("Ripristina la versione scelta", width="stretch", on_click=restore_history_entry)
         else:
             st.caption("La cronologia delle versioni comparirà dopo le prime modifiche.")
-        st.download_button(
-            label="Scarica progetto (testi + impostazioni)",
-            data=json.dumps(current_settings(), indent=2, ensure_ascii=False),
-            file_name="kardio_progetto.json",
-            mime="application/json",
-            width="stretch",
-        )
-        st.caption("Per ricaricarlo usa «Carica file Brand Kit (.json)» qui sopra. Le foto non sono incluse.")
 
 
 autosave_restore_once()
@@ -2160,7 +2154,12 @@ def render_media_and_colors(t_media, t_colori):
 
         st.divider()
         st.markdown("**Brand Kit (JSON)**")
-        kit_json_str = export_brand_kit_json()
+        st.checkbox(
+            "Includi anche i testi (occhiello, dato, titolo, sottotitolo)",
+            key="kit_include_texts",
+            help="Senza testi il kit contiene solo lo stile e si applica a qualsiasi card. Con i testi diventa anche un backup del lavoro (le foto non sono incluse).",
+        )
+        kit_json_str = export_brand_kit_json(bool(st.session_state.get("kit_include_texts", False)))
 
         st.download_button(
             label="Scarica Brand Kit (.json)",
